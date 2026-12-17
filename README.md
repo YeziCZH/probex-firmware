@@ -2,29 +2,21 @@
 
 [简体中文](README.zh-CN.md) · [Wire protocol](firmware/docs/ProbeX-Protocol.md) · [Porting guide](firmware/ports/template/README.md) · [Downloads](https://github.com/probex-embedded/probex-firmware/releases/latest) · [BSD-3-Clause](LICENSE)
 
-**ProbeX is an open USB protocol for debug probes, with a portable C11 firmware core.** Build a host client, bring up a probe on your own MCU, or use an existing board to debug a target.
+**ProbeX is an open USB debug protocol. The host describes a task and the probe runs timing-sensitive operations close to the target.** This repository contains the protocol specification and a portable C11 firmware core.
 
-A debugger can ask the probe to read a block of memory, capture a register snapshot or sample a variable while the target runs. The probe executes the low-level wire transactions locally. If your tool needs direct control of a scan chain, it can send raw JTAG or cJTAG scans over the same connection.
+## Why run debug tasks on the probe?
 
-## Your first 13 bytes
+Imagine a motor controller that occasionally misses a feedback update. A breakpoint changes the timing of the control loop. Reading a variable over USB one sample at a time makes the interval depend on host scheduling and USB latency.
 
-A host starts a session with `HELLO`. Here is a complete request that requests no optional features and advertises an 8,180-byte receive window.
+On a probe and target that support timed capture, the host specifies the memory address, sampling interval and sample count. The probe reads the variable on its own clock and sends samples back in batches. The controller keeps running while the host plots what happened around the missed update.
 
-```text
-00 00 01 00 05 00 01 00   02 02 00 f4 1f
-└──── 8-byte header ───┘   └─── body ───┘
-```
+## How one protocol serves different probes
 
-The first byte selects the control tunnel. The probe echoes tag `01 00` so the host can match the reply. Once the handshake succeeds, ask the probe what it supports.
+- **Fewer USB round trips.** For a memory block or register snapshot, the probe performs the individual target accesses locally and returns the results together.
+- **Capabilities discovered at connection time.** Each probe reports its debug interfaces, transfer limits and optional peripherals. A single host tool can enable the features that each board supports.
+- **Direct control when needed.** Use memory and register operations for routine debugging. FPGA tools and custom debug sequences can also drive a scan chain through raw JTAG or cJTAG scans.
 
-| Host request | What the client learns |
-|---|---|
-| `GET_FIRMWARE_INFO` | Which firmware and board profile are running |
-| `ENUM_TUNNELS` | Which command sets are available, including optional SPI and GPIO |
-| `GET_LIMITS` | How large a request or reply can be and how many requests to queue |
-| `ENUM_DEBUG_TRANSPORTS` | Which target interfaces the probe can drive |
-
-The [wire specification](firmware/docs/ProbeX-Protocol.md) includes request bytes, response layouts and error handling. For a working implementation, follow [frame dispatch](firmware/src/protocol/tunnel_dispatch.c) into the [control handler](firmware/src/protocol/tunnel_control.c).
+Building a host client? The [wire specification](firmware/docs/ProbeX-Protocol.md) covers session setup, frame layouts, complete examples and error handling. Follow the [command dispatcher](firmware/src/protocol/tunnel_dispatch.c) to see how the firmware routes requests.
 
 ## Bring ProbeX to another MCU
 
