@@ -6,9 +6,9 @@
 
 ## Why run debug tasks on the probe?
 
-Imagine a motor controller that occasionally misses a feedback update. A breakpoint changes the timing of the control loop. Reading a variable over USB one sample at a time makes the interval depend on host scheduling and USB latency.
+When the host requests each sample separately, USB latency and host scheduling affect the time between readings.
 
-On a probe and target that support timed capture, the host specifies the memory address, sampling interval and sample count. The probe reads the variable on its own clock and sends samples back in batches. The controller keeps running while the host plots what happened around the missed update.
+With ProbeX timed capture, the host sends the address, interval and sample count in one request. The probe schedules reads on its own clock and returns samples in batches. On supported targets, the CPU can keep running throughout the capture.
 
 ## How one protocol serves different probes
 
