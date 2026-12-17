@@ -1,4 +1,4 @@
-# ProbeX Firmware (USB V2.0)
+# ProbeX Firmware v0.5.0 (USB V2.0)
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 

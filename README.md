@@ -1,4 +1,4 @@
-# ProbeX HPM53xx
+# ProbeX HPM53xx v0.5.0
 
 [中文构建与接线说明](firmware/README.zh-CN.md) · [Build and wiring](firmware/README.md) · [License](LICENSE)
 
