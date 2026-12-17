@@ -59,7 +59,9 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 
 打开 [Build firmware](https://github.com/probex-embedded/probex-firmware/actions/workflows/firmware.yml)，选择 **Run workflow** 和要构建的分支。成功后从 **Artifacts** 下载构建产物，解压外层文件，在 ZIP 所在目录运行 `sha256sum -c *.zip.sha256`。镜像包内含 7 个应用镜像、4 个引导程序、许可文本和逐文件校验清单。
 
-固件、工作流或许可证有变动时，向主分支推送或发起拉取请求会自动构建。推送 `vMAJOR.MINOR.PATCH` 标签时，应用固件版本取自标签。普通构建以提交号区分。产物保留 30 天，工作流不会自动发布 Release 或烧录硬件。
+固件、工作流或许可证发生变动时，拉取请求和主分支推送会自动构建。普通构建以提交号区分。Actions 产物保留 30 天。
+
+**发布正式版**。在要发布的提交上新建 `vMAJOR.MINOR.PATCH` 格式的 Git 标签并推送到 GitHub。工作流从标签读取应用固件版本，构建和校验通过后自动创建[正式版](https://github.com/probex-embedded/probex-firmware/releases)，生成发布说明并附上镜像 ZIP 和 `.zip.sha256` 校验文件。手动运行不会发布，重跑不会覆盖已有版本。
 
 ## 移植到自己的 MCU
 

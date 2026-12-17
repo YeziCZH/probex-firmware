@@ -59,7 +59,9 @@ The HPM53xx reference port ships images for five boards. For another MCU, start 
 
 Open [Build firmware](https://github.com/probex-embedded/probex-firmware/actions/workflows/firmware.yml), select **Run workflow** and choose a branch. Download the result under **Artifacts**, extract the outer archive and run `sha256sum -c *.zip.sha256` beside the image ZIP. The bundle contains seven application images, four bootloaders, license texts and per-file checksums.
 
-Pull requests and pushes to the default branch trigger builds for firmware, workflow or license changes. Pushing a `vMAJOR.MINOR.PATCH` tag sets the application firmware version from that tag. Other builds use the commit ID in the filename. Artifacts expire after 30 days. The workflow never publishes a Release or flashes hardware.
+Pull requests and pushes to the default branch trigger builds for firmware, workflow or license changes. Ordinary builds use the commit ID in the filename. Actions artifacts expire after 30 days.
+
+**Publish a release** by creating a new `vMAJOR.MINOR.PATCH` Git tag on the intended commit and pushing it to GitHub. The workflow sets the application firmware version from the tag. After the build and checks pass, it publishes a [GitHub Release](https://github.com/probex-embedded/probex-firmware/releases) with generated notes, the image ZIP and its `.zip.sha256` checksum. Manual runs never publish. Reruns leave existing releases unchanged.
 
 ## Bring ProbeX to another MCU
 

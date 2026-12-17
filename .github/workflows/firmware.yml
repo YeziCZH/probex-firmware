@@ -19,6 +19,9 @@ concurrency:
 
 jobs:
   build:
+    if: github.event.deleted != true
+    outputs:
+      bundle: ${{ steps.identify.outputs.bundle }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
@@ -33,6 +36,7 @@ jobs:
           persist-credentials: false
 
       - name: Select build identifier
+        id: identify
         run: |
           id="${GITHUB_SHA:0:12}"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
@@ -40,7 +44,7 @@ jobs:
             id="$GITHUB_REF_NAME"
             echo "PROBEX_RELEASE_VERSION=${id#v}" >> "$GITHUB_ENV"
           fi
-          echo "BUNDLE=ProbeX-HPM53xx-$id-images" >> "$GITHUB_ENV"
+          echo "bundle=ProbeX-HPM53xx-$id-images" >> "$GITHUB_OUTPUT"
 
       - name: Check out HPM SDK
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -77,6 +81,8 @@ jobs:
           echo "${gcc%/*}" >> "$GITHUB_PATH"
 
       - name: Build and verify firmware bundle
+        env:
+          BUNDLE: ${{ steps.identify.outputs.bundle }}
         run: |
           python3 firmware/scripts/build_release.py --images-only -j "$(nproc)" -o "firmware/dist/$BUNDLE.zip"
           cd firmware/dist
@@ -91,10 +97,39 @@ jobs:
       - name: Upload images and SHA-256
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: ${{ env.BUNDLE }}
+          name: ${{ steps.identify.outputs.bundle }}
           path: |
-            firmware/dist/*.zip
-            firmware/dist/*.zip.sha256
+            firmware/dist/${{ steps.identify.outputs.bundle }}.zip
+            firmware/dist/${{ steps.identify.outputs.bundle }}.zip.sha256
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      BUNDLE: ${{ needs.build.outputs.bundle }}
+    steps:
+      - name: Verify tag and publish this run's firmware
+        shell: bash
+        run: |
+          test "$(gh api "repos/$GH_REPO/commits/refs/tags/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "Release already exists. Leaving its assets unchanged."
+            exit 0
+          fi
+          gh run download "$GITHUB_RUN_ID" --name "$BUNDLE" --dir bundle
+          cd bundle
+          sha256sum "$BUNDLE.zip" | diff - "$BUNDLE.zip.sha256"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            --title "ProbeX Firmware $GITHUB_REF_NAME" \
+            "$BUNDLE.zip" "$BUNDLE.zip.sha256"
