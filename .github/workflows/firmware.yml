@@ -3,11 +3,11 @@ name: Build firmware
 
 on:
   pull_request:
-    paths: ['firmware/**', '.github/workflows/firmware.yml', 'LICENSE']
+    paths: ['firmware/**', '.github/workflows/firmware.yml', '.github/RELEASE_NOTES.md', 'LICENSE']
   push:
     branches: [main]
     tags: ['v*']
-    paths: ['firmware/**', '.github/workflows/firmware.yml', 'LICENSE']
+    paths: ['firmware/**', '.github/workflows/firmware.yml', '.github/RELEASE_NOTES.md', 'LICENSE']
   workflow_dispatch:
 
 permissions:
@@ -85,6 +85,8 @@ jobs:
           BUNDLE: ${{ steps.identify.outputs.bundle }}
         run: |
           python3 firmware/scripts/build_release.py --images-only -j "$(nproc)" -o "firmware/dist/$BUNDLE.zip"
+          python3 firmware/scripts/release_notes.py "firmware/dist/$BUNDLE.zip" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA" > firmware/dist/release-notes.md
           cd firmware/dist
           unzip -q "$BUNDLE.zip" -d verify
           (cd verify && sha256sum -c SHA256SUMS)
@@ -101,6 +103,7 @@ jobs:
           path: |
             firmware/dist/${{ steps.identify.outputs.bundle }}.zip
             firmware/dist/${{ steps.identify.outputs.bundle }}.zip.sha256
+            firmware/dist/release-notes.md
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
@@ -131,5 +134,5 @@ jobs:
           cd bundle
           sha256sum "$BUNDLE.zip" | diff - "$BUNDLE.zip.sha256"
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
-            --title "ProbeX Firmware $GITHUB_REF_NAME" \
+            --notes-file release-notes.md --title "ProbeX Firmware $GITHUB_REF_NAME" \
             "$BUNDLE.zip" "$BUNDLE.zip.sha256"
