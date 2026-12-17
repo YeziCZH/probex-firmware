@@ -1,0 +1,20 @@
+/*
+ * Copyright (c) 2026, ProbeX Contributors
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+#ifndef PROBEX_BUILD_INFO_H
+#define PROBEX_BUILD_INFO_H
+
+#define PROBER_FIRMWARE_VERSION "@PROJECT_VERSION@"
+#define PROBER_FIRMWARE_GIT_SHA "@lite_revision@"
+#define PROBER_FIRMWARE_BUILD_UTC "@lite_build_utc@"
+#define PROBER_FIRMWARE_PROFILE "@lite_profile@"
+#define PROBER_FIRMWARE_PROFILE_ID @lite_profile_id@U
+#define PROBER_FIRMWARE_TOOLCHAIN "@TOOLCHAIN_VARIANT@"
+#define PROBER_FIRMWARE_BUILD_TYPE "@HPM_BUILD_TYPE@"
+#define PROBER_FIRMWARE_DEBUG_SCAN_BACKEND "@probex_debug_scan_backend@"
+#define PROBER_FIRMWARE_JTAG_MAX_HZ @probex_build_jtag_max_hz@U
+#define PROBER_FIRMWARE_CJTAG_MAX_HZ @probex_build_cjtag_max_hz@U
+#define PROBER_FIRMWARE_UF2_ADDRESS "@lite_uf2_address@"
+
+#endif

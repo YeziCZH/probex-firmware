@@ -1,0 +1,5 @@
+/out/
+/firmware/build/
+/firmware/dist/
+__pycache__/
+*.pyc

@@ -1,0 +1,56 @@
+/*
+ * Copyright (c) 2026, ProbeX Contributors
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+#ifndef PROBER_OB_JTAG_CLOCKS_H
+#define PROBER_OB_JTAG_CLOCKS_H
+
+/* D25 fixed JTAG clocks at 360 MHz. Each row specifies low and high slots. */
+#define PROBEX_OB_JTAG_FIXED_CLOCKS(X) \
+    X(8, 23, 22) X(10, 18, 18) X(12, 15, 15) X(15, 12, 12) X(18, 10, 10) X(20, 9, 9) \
+    X(25, 7, 7) X(30, 6, 6)
+
+#define PROBEX_OB_FGPIO_JTAG_MAX_HZ 30000000
+#define PROBEX_OB_JTAG_MAX_HZ PROBEX_OB_FGPIO_JTAG_MAX_HZ
+#define PROBEX_OB_CLOCK_BIT(mhz, low, high) | (1U << (mhz))
+#define PROBEX_OB_JTAG_CLOCK_BITMAP (0x37U PROBEX_OB_JTAG_FIXED_CLOCKS(PROBEX_OB_CLOCK_BIT))
+
+/* Exact rate in kHz and its bit in USB frequency bitmap word 3. */
+#define PROBEX_OB_JTAG_SUB_MHZ_CLOCKS(X) X(100, 5) X(200, 7) X(500, 11)
+#define PROBEX_OB_SUB_MHZ_BIT(khz, bit) | (1U << (bit))
+#define PROBEX_OB_JTAG_SUB_MHZ_BITMAP (0U PROBEX_OB_JTAG_SUB_MHZ_CLOCKS(PROBEX_OB_SUB_MHZ_BIT))
+
+/* Capture issue slot relative to the probe-side falling edge. */
+#define PROBEX_OB_JTAG_CAPTURE(mhz) PROBEX_OB_JTAG_CAPTURE_##mhz
+#define PROBEX_OB_JTAG_CAPTURE_8  44
+#define PROBEX_OB_JTAG_CAPTURE_10 35
+#define PROBEX_OB_JTAG_CAPTURE_12 29
+#define PROBEX_OB_JTAG_CAPTURE_15 23
+#define PROBEX_OB_JTAG_CAPTURE_18 23
+#define PROBEX_OB_JTAG_CAPTURE_20 21
+#define PROBEX_OB_JTAG_CAPTURE_25 20
+#define PROBEX_OB_JTAG_CAPTURE_30 20
+
+#define PROBEX_OB_SCAN_SLOTS(mhz) PROBEX_OB_SCAN_SLOTS_##mhz
+#define PROBEX_OB_SCAN_SLOTS_8  16
+#define PROBEX_OB_SCAN_SLOTS_10 16
+#define PROBEX_OB_SCAN_SLOTS_12 16
+#define PROBEX_OB_SCAN_SLOTS_15 16
+#define PROBEX_OB_SCAN_SLOTS_18 32
+#define PROBEX_OB_SCAN_SLOTS_20 32
+#define PROBEX_OB_SCAN_SLOTS_25 32
+#define PROBEX_OB_SCAN_SLOTS_30 32
+
+#define PROBEX_OB_FGPIO_BASE 0x000c0000
+#define PROBEX_OB_TCK_PIN 11
+#define PROBEX_OB_TDO_PIN 12
+#define PROBEX_OB_TDI_PIN 13
+#define PROBEX_OB_TMS_PIN 29
+
+#define PROBEX_OB_GPIOB_DI 0x010
+#define PROBEX_OB_GPIOA_TOGGLE 0x10c
+#define PROBEX_OB_GPIOB_SET 0x114
+#define PROBEX_OB_GPIOB_CLEAR 0x118
+#define PROBEX_OB_GPIOB_TOGGLE 0x11c
+
+#endif

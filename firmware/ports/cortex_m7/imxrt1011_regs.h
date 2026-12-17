@@ -1,0 +1,102 @@
+/*
+ * Copyright (c) 2026, ProbeX Contributors
+ * SPDX-License-Identifier: BSD-3-Clause
+ */
+#ifndef PROBEX_IMXRT1011_REGS_H
+#define PROBEX_IMXRT1011_REGS_H
+
+#include <stdint.h>
+
+/*
+ * Self-contained hardware register map for NXP MIMXRT1011 (ARM Cortex-M7 @ 500 MHz).
+ * Avoids external SDK header leakage into portable ProbeX Core modules.
+ */
+#define IMXRT_REG32(addr) (*(volatile uint32_t *)(uintptr_t)(addr))
+#define IMXRT_REG16(addr) (*(volatile uint16_t *)(uintptr_t)(addr))
+
+/* ARMv7E-M CoreDebug, DWT, SCB (L1 Caches & Reset), and MPU. */
+#define CM7_COREDEBUG_DEMCR      IMXRT_REG32(0xE000EDFCUL)
+#define CM7_DEMCR_TRCENA         (1UL << 24)
+#define CM7_DWT_CTRL             IMXRT_REG32(0xE0001000UL)
+#define CM7_DWT_CYCCNT           IMXRT_REG32(0xE0001004UL)
+#define CM7_DWT_LAR              IMXRT_REG32(0xE0001FB0UL)
+#define CM7_DWT_CTRL_CYCCNTENA   (1UL << 0)
+
+#define CM7_SCB_CCR              IMXRT_REG32(0xE000ED14UL)
+#define CM7_SCB_AIRCR            IMXRT_REG32(0xE000ED0CUL)
+#define CM7_SCB_ICIALLU          IMXRT_REG32(0xE000EF50UL)
+#define CM7_SCB_DCIMVAC          IMXRT_REG32(0xE000EF5CUL)
+#define CM7_SCB_DCISW            IMXRT_REG32(0xE000EF60UL)
+#define CM7_SCB_DCCMVAC          IMXRT_REG32(0xE000EF68UL)
+#define CM7_SCB_DCCIMVAC         IMXRT_REG32(0xE000EF70UL)
+#define CM7_SCB_CCSIDR           IMXRT_REG32(0xE000ED80UL)
+#define CM7_SCB_CSSELR           IMXRT_REG32(0xE000ED84UL)
+#define CM7_SCB_CCR_IC           (1UL << 17)
+#define CM7_SCB_CCR_DC           (1UL << 16)
+#define CM7_SCB_AIRCR_VECTKEY    0x05FA0000UL
+#define CM7_SCB_AIRCR_SYSRESET   (1UL << 2)
+#define CM7_DCACHE_LINE_BYTES    32U
+
+#define CM7_MPU_CTRL             IMXRT_REG32(0xE000ED94UL)
+#define CM7_MPU_RNR              IMXRT_REG32(0xE000ED98UL)
+#define CM7_MPU_RBAR             IMXRT_REG32(0xE000ED9CUL)
+#define CM7_MPU_RASR             IMXRT_REG32(0xE000EDA0UL)
+
+/* i.MX RT1011 IOMUXC_GPR FlexRAM partitioning (32K ITCM + 32K DTCM + 64K OCRAM). */
+#define IMXRT_IOMUXC_GPR14       IMXRT_REG32(0x400AC038UL)
+#define IMXRT_IOMUXC_GPR16       IMXRT_REG32(0x400AC040UL)
+#define IMXRT_IOMUXC_GPR17       IMXRT_REG32(0x400AC044UL)
+#define IMXRT_FLEXRAM_BANK_CFG   0x55AAFFF0UL
+
+/* CCM & Analog PLL3 (480 MHz USB1 PLL). */
+#define IMXRT_CCM_CCGR0          IMXRT_REG32(0x400FC068UL)
+#define IMXRT_CCM_CCGR1          IMXRT_REG32(0x400FC06CUL)
+#define IMXRT_CCM_CCGR5          IMXRT_REG32(0x400FC07CUL)
+#define IMXRT_CCM_CCGR6          IMXRT_REG32(0x400FC080UL)
+#define IMXRT_CCM_CSCDR1         IMXRT_REG32(0x400FC024UL)
+#define IMXRT_ANALOG_PLL_USB1    IMXRT_REG32(0x400D8010UL)
+
+/* GPT1 (0x401EC000) free-running 24 MHz monotonic reference counter. */
+#define IMXRT_GPT1_BASE          0x401EC000UL
+#define IMXRT_GPT1_CR            IMXRT_REG32(IMXRT_GPT1_BASE + 0x00UL)
+#define IMXRT_GPT1_PR            IMXRT_REG32(IMXRT_GPT1_BASE + 0x04UL)
+#define IMXRT_GPT1_CNT           IMXRT_REG32(IMXRT_GPT1_BASE + 0x24UL)
+#define IMXRT_GPT1_CR_EN         (1UL << 0)
+#define IMXRT_GPT1_CR_CLKSRC_24M (5UL << 6)
+#define IMXRT_GPT1_CR_FRR        (1UL << 9)
+#define IMXRT_GPT1_CR_24MEN      (1UL << 10)
+#define IMXRT_GPT1_CR_SWR        (1UL << 15)
+#define IMXRT_GPT1_OSC_HZ        24000000UL
+
+/* System clocks. */
+#define IMXRT1011_CORE_CLK_HZ    500000000UL
+
+/* SRC reset cause, SNVS_LP retained GPRs, OCOTP Unique ID, and WDOG1. */
+#define IMXRT_SRC_SRSR           IMXRT_REG32(0x400F8008UL)
+#define IMXRT_SNVS_LPGPR(idx)    IMXRT_REG32(0x400D4090UL + ((idx) * 4UL))
+#define IMXRT_OCOTP_CFG0         IMXRT_REG32(0x401F4410UL)
+#define IMXRT_OCOTP_CFG1         IMXRT_REG32(0x401F4420UL)
+
+#define IMXRT_WDOG1_BASE         0x400B8000UL
+#define IMXRT_WDOG1_WCR          IMXRT_REG16(IMXRT_WDOG1_BASE + 0x00UL)
+#define IMXRT_WDOG1_WSR          IMXRT_REG16(IMXRT_WDOG1_BASE + 0x02UL)
+#define IMXRT_WDOG1_WCR_WDE      (1U << 2)
+#define IMXRT_WDOG1_WCR_WDW      (1U << 7)
+#define IMXRT_WDOG1_WT_2S        (3U << 8) /* 4 * 0.5 s = 2.0 s timeout */
+
+/* USB_OTG1 (ChipIdea EHCI Core @ 0x402E0000) & USBPHY1 (0x400D9000). */
+#define IMXRT_USB_OTG1_BASE      0x402E0000UL
+#define IMXRT_USBPHY1_BASE       0x400D9000UL
+#define IMXRT_USBPHY1_PWD        IMXRT_REG32(IMXRT_USBPHY1_BASE + 0x00UL)
+#define IMXRT_USBPHY1_CTRL_SET   IMXRT_REG32(IMXRT_USBPHY1_BASE + 0x34UL)
+#define IMXRT_USBPHY1_CTRL_CLR   IMXRT_REG32(IMXRT_USBPHY1_BASE + 0x38UL)
+
+/* LPUART1 (0x40184000) for CDC-ACM UART bridging. */
+#define IMXRT_LPUART1_BASE       0x40184000UL
+#define IMXRT_LPUART1_BAUD       IMXRT_REG32(IMXRT_LPUART1_BASE + 0x10UL)
+#define IMXRT_LPUART1_STAT       IMXRT_REG32(IMXRT_LPUART1_BASE + 0x14UL)
+#define IMXRT_LPUART1_CTRL       IMXRT_REG32(IMXRT_LPUART1_BASE + 0x18UL)
+#define IMXRT_LPUART1_DATA       IMXRT_REG32(IMXRT_LPUART1_BASE + 0x1CUL)
+#define IMXRT_LPUART1_WATER      IMXRT_REG32(IMXRT_LPUART1_BASE + 0x2CUL)
+
+#endif /* PROBEX_IMXRT1011_REGS_H */
