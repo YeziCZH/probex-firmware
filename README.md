@@ -55,6 +55,12 @@ The HPM53xx reference port ships images for five boards. For another MCU, start 
 2. Download the image bundle from the [latest release](https://github.com/probex-embedded/probex-firmware/releases/latest) and verify its checksum.
 3. If the matching UF2 loader is installed, enter bootloader mode, copy the correct `.uf2` file to the mounted drive and wait for reboot. Use only UF2 application updates on HSLink Pro. Writing an XIP image overwrites the existing bootloader.
 
+## Automated builds
+
+Open [Build firmware](https://github.com/probex-embedded/probex-firmware/actions/workflows/firmware.yml), select **Run workflow** and choose a branch. Download the result under **Artifacts**, extract the outer archive and run `sha256sum -c *.zip.sha256` beside the image ZIP. The bundle contains seven application images, four bootloaders, license texts and per-file checksums.
+
+Pull requests and pushes to the default branch trigger builds for firmware, workflow or license changes. Pushing a `vMAJOR.MINOR.PATCH` tag sets the application firmware version from that tag. Other builds use the commit ID in the filename. Artifacts expire after 30 days. The workflow never publishes a Release or flashes hardware.
+
 ## Bring ProbeX to another MCU
 
 The [shared core](firmware/src/) handles sessions, command routing and target operations for Arm, RISC-V and WCH. A port supplies timing, interrupts and USB support through the [platform interface](firmware/src/pal/probex_pal.h). The [board interface](firmware/boards/board_hal.h) controls pins, electrical capabilities and scan operations.

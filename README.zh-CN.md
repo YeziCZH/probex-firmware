@@ -55,6 +55,12 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 2. 从[最新发行版](https://github.com/probex-embedded/probex-firmware/releases/latest)下载镜像包，核对校验和。
 3. 已安装相应 UF2 引导程序的探针进入引导模式后，将匹配的 `.uf2` 文件复制到挂载的盘符，等待自动重启。HSLink Pro 只用 UF2 应用升级。写入 XIP 镜像会覆盖已有引导程序。
 
+## 自动编译与打包
+
+打开 [Build firmware](https://github.com/probex-embedded/probex-firmware/actions/workflows/firmware.yml)，选择 **Run workflow** 和要构建的分支。成功后从 **Artifacts** 下载构建产物，解压外层文件，在 ZIP 所在目录运行 `sha256sum -c *.zip.sha256`。镜像包内含 7 个应用镜像、4 个引导程序、许可文本和逐文件校验清单。
+
+固件、工作流或许可证有变动时，向主分支推送或发起拉取请求会自动构建。推送 `vMAJOR.MINOR.PATCH` 标签时，应用固件版本取自标签。普通构建以提交号区分。产物保留 30 天，工作流不会自动发布 Release 或烧录硬件。
+
 ## 移植到自己的 MCU
 
 [共享内核](firmware/src/)处理会话、命令分派和 Arm、RISC-V、WCH 目标访问。[平台接口](firmware/src/pal/probex_pal.h)负责计时、中断和 USB 初始化。[板级接口](firmware/boards/board_hal.h)负责引脚、电气控制和扫描时序。

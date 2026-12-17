@@ -43,6 +43,8 @@ def build(target, work, output, jobs, images_only):
         mode = "flash_uf2" if board in UF2 or target.endswith("-uf2") else "flash_xip"
         options = [f"-DHPM_BUILD_TYPE={mode}"]
         options.append(f"-DPROBEX_BOARD={board}")
+        if version := os.environ.get("PROBEX_RELEASE_VERSION"):
+            options.append(f"-DPROBEX_VERSION={version}")
 
     print(f"==> {target}", flush=True)
     subprocess.run(["cmake", "-S", source, "-B", directory, "-G", "Ninja",

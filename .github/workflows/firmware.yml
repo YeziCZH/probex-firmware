@@ -1,0 +1,100 @@
+# SPDX-License-Identifier: BSD-3-Clause
+name: Build firmware
+
+on:
+  pull_request:
+    paths: ['firmware/**', '.github/workflows/firmware.yml', 'LICENSE']
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths: ['firmware/**', '.github/workflows/firmware.yml', 'LICENSE']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      HPM_SDK_BASE: ${{ github.workspace }}/.sdk
+      HPM_SDK_TOOLCHAIN_VARIANT: nds-gcc
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Select build identifier
+        run: |
+          id="${GITHUB_SHA:0:12}"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected vMAJOR.MINOR.PATCH"; exit 1; }
+            id="$GITHUB_REF_NAME"
+            echo "PROBEX_RELEASE_VERSION=${id#v}" >> "$GITHUB_ENV"
+          fi
+          echo "BUNDLE=ProbeX-HPM53xx-$id-images" >> "$GITHUB_ENV"
+
+      - name: Check out HPM SDK
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: hpmicro/hpm_sdk
+          ref: ccc5ec467a047f3ea85cd2fa4565e91db7135a38 # v1.13.0
+          path: .sdk
+          persist-credentials: false
+
+      - name: Prepare build dependencies
+        run: |
+          python3 -m pip install PyYAML==6.0.2 Jinja2==3.1.6
+          ninja --version
+          test -f "$HPM_SDK_BASE/middleware/cherryusb/core/usbd_core.c"
+
+      - name: Test host code and compile the portable core
+        run: |
+          firmware/scripts/check_portability.sh
+          cmake -S firmware -B firmware/build/core -G Ninja -DPROBEX_PORT=template \
+            -DPROBEX_CHERRYUSB_DIR="$HPM_SDK_BASE/middleware/cherryusb"
+          cmake --build firmware/build/core --target probex_core
+
+      - name: Install verified Andes RISC-V toolchain
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o nds.txz \
+            https://github.com/andestech/Andes-Development-Kit/releases/download/ast-v5_4_1-release-linux/nds32le-elf-newlib-v5.txz
+          echo '5567ce1f5ce6a9a9c006485bbaa4e36912ecbadc44ef93ce0a86718615318edb  nds.txz' | sha256sum -c -
+          mkdir andes
+          tar -xJf nds.txz -C andes
+          gcc=$(find "$PWD/andes" -name riscv32-elf-gcc -print -quit)
+          "$gcc" --version
+          echo "GNURISCV_TOOLCHAIN_PATH=${gcc%/bin/*}" >> "$GITHUB_ENV"
+          echo "${gcc%/*}" >> "$GITHUB_PATH"
+
+      - name: Build and verify firmware bundle
+        run: |
+          python3 firmware/scripts/build_release.py --images-only -j "$(nproc)" -o "firmware/dist/$BUNDLE.zip"
+          cd firmware/dist
+          unzip -q "$BUNDLE.zip" -d verify
+          (cd verify && sha256sum -c SHA256SUMS)
+          test "$(find verify/images -type f | wc -l)" -eq 7
+          test "$(find verify/boot -type f | wc -l)" -eq 4
+          test ! -e verify/packages
+          sha256sum "$BUNDLE.zip" > "$BUNDLE.zip.sha256"
+          cat "$BUNDLE.zip.sha256" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload images and SHA-256
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ${{ env.BUNDLE }}
+          path: |
+            firmware/dist/*.zip
+            firmware/dist/*.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30

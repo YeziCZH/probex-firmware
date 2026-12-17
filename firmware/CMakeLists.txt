@@ -4,9 +4,10 @@ cmake_minimum_required(VERSION 3.13)
 
 set(PROBEX_PORT "hpm" CACHE STRING "Target MCU port backend: hpm, cortex_m7, or template")
 set(APP_NAME probex)
+set(PROBEX_VERSION "0.5.0" CACHE STRING "Firmware version (major.minor.patch)")
 
 if(NOT PROBEX_PORT STREQUAL "hpm")
-    project(${APP_NAME}_core VERSION 0.5.0 LANGUAGES C)
+    project(${APP_NAME}_core VERSION ${PROBEX_VERSION} LANGUAGES C)
 
     include(cmake/probex_core.cmake)
 
@@ -118,7 +119,7 @@ if(PROBER_DEBUG_INFO)
 endif()
 
 find_package(hpm-sdk REQUIRED HINTS $ENV{HPM_SDK_BASE})
-project(${APP_NAME} VERSION 0.5.0)
+project(${APP_NAME} VERSION ${PROBEX_VERSION})
 
 # The HPM port owns the application vectors and does not use the SDK board timer.
 sdk_compile_definitions(-DCONFIG_CHERRYUSB_CUSTOM_IRQ_HANDLER=1 -DNO_BOARD_TIMER_SUPPORT=1)
