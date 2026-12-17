@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 420" role="img" aria-label="ProbeX USB Measured Throughput Benchmarks">
+  <title>ProbeX USB Measured End-to-End Throughput</title>
+  <defs>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1120" height="420" rx="12" fill="#f5f8fa"/>
+  <text x="28" y="36" class="sans" fill="#15334a" font-size="20" font-weight="700">Measured End-to-End USB Throughput</text>
+  <text x="28" y="56" class="sans" fill="#536a78" font-size="12.5">Net payload rate over USB HS Bulk (median of verified SRAM / RTT / dual-queued Raw JTAG runs)</text>
+
+  <!-- Legend -->
+  <rect x="740" y="24" width="12" height="12" rx="3" fill="#225c87"/>
+  <text x="758" y="34" class="sans" fill="#15334a" font-size="12" font-weight="600">SRAM R / W</text>
+  <rect x="850" y="24" width="12" height="12" rx="3" fill="#286653"/>
+  <text x="868" y="34" class="sans" fill="#174437" font-size="12" font-weight="600">SEGGER RTT</text>
+  <rect x="968" y="24" width="12" height="12" rx="3" fill="#4f6d7a"/>
+  <text x="986" y="34" class="sans" fill="#324b57" font-size="12" font-weight="600">Raw Bitstream Scan</text>
+
+  <!-- Plot Panel -->
+  <rect x="24" y="70" width="1072" height="328" rx="10" fill="#ffffff" stroke="#d5e2eb" stroke-width="1.2"/>
+
+  <!-- Vertical Grid Lines (x = 310 + val * 0.165; max 3600 -> 310 + 594 = 904) -->
+  <line x1="310" y1="84" x2="310" y2="366" stroke="#cbd9e3" stroke-width="1.2"/>
+  <line x1="475" y1="84" x2="475" y2="366" stroke="#ebf1f5" stroke-width="1"/>
+  <line x1="640" y1="84" x2="640" y2="366" stroke="#ebf1f5" stroke-width="1"/>
+  <line x1="805" y1="84" x2="805" y2="366" stroke="#ebf1f5" stroke-width="1"/>
+  <line x1="904" y1="84" x2="904" y2="366" stroke="#ebf1f5" stroke-width="1" stroke-dasharray="4 4"/>
+
+  <text x="310" y="384" class="mono" fill="#6a8190" font-size="11" text-anchor="middle">0</text>
+  <text x="475" y="384" class="mono" fill="#6a8190" font-size="11" text-anchor="middle">1,000 kB/s</text>
+  <text x="640" y="384" class="mono" fill="#6a8190" font-size="11" text-anchor="middle">2,000 kB/s</text>
+  <text x="805" y="384" class="mono" fill="#6a8190" font-size="11" text-anchor="middle">3,000 kB/s</text>
+  <text x="904" y="384" class="mono" fill="#6a8190" font-size="11" text-anchor="middle">3,600</text>
+
+  <!-- Row 1: Raw JTAG 0x02 (3484 -> 574.9) -->
+  <text x="298" y="104" class="sans" fill="#15334a" font-size="12.5" font-weight="600" text-anchor="end">Raw JTAG Scan (30 MHz)</text>
+  <rect x="310" y="90" width="575" height="18" rx="4" fill="#4f6d7a"/>
+  <text x="895" y="104" class="mono" fill="#15334a" font-size="12" font-weight="700">3,484 kB/s (3.48 MB/s)</text>
+
+  <!-- Row 2: Arm SWD SRAM (2323.8 -> 383.4) -->
+  <text x="298" y="132" class="sans" fill="#15334a" font-size="12.5" font-weight="600" text-anchor="end">Arm SWD SRAM (30 MHz, PSoC 6)</text>
+  <rect x="310" y="118" width="383" height="18" rx="4" fill="#225c87"/>
+  <text x="703" y="132" class="mono" fill="#15334a" font-size="12" font-weight="700">2,323.8 / 2,312.3 kB/s (R/W)</text>
+
+  <!-- Row 3: Arm SWD RTT (2008.2 -> 331.4) -->
+  <text x="298" y="160" class="sans" fill="#15334a" font-size="12.5" font-weight="600" text-anchor="end">Arm SWD SEGGER RTT (30 MHz)</text>
+  <rect x="310" y="146" width="331" height="18" rx="4" fill="#286653"/>
+  <text x="651" y="160" class="mono" fill="#174437" font-size="12" font-weight="700">2,008.2 / 1,957.4 kB/s (Up/Down)</text>
+
+  <!-- Row 4: Arm JTAG SRAM (2001.9 -> 330.3) -->
+  <text x="298" y="188" class="sans" fill="#15334a" font-size="12.5" font-weight="600" text-anchor="end">Arm JTAG SRAM (30 MHz, PSoC 6)</text>
+  <rect x="310" y="174" width="330" height="18" rx="4" fill="#225c87"/>
+  <text x="650" y="188" class="mono" fill="#15334a" font-size="12" font-weight="700">2,001.9 / 1,990.7 kB/s (R/W)</text>
+
+  <!-- Row 5: RISC-V JTAG SBA (1845.7 -> 304.5) -->
+  <text x="298" y="216" class="sans" fill="#15334a" font-size="12.5" font-weight="600" text-anchor="end">RISC-V JTAG SBA (30 MHz, HPM5100)</text>
+  <rect x="310" y="202" width="305" height="18" rx="4" fill="#225c87"/>
+  <text x="625" y="216" class="mono" fill="#15334a" font-size="12" font-weight="700">1,845.7 / 1,824.8 kB/s (R/W)</text>
+
+  <!-- Row 6: RISC-V JTAG RTT (1489.5 -> 245.8) -->
+  <text x="298" y="244" class="sans" fill="#15334a" font-size="12.5" font-weight="600" text-anchor="end">RISC-V JTAG SEGGER RTT (30 MHz)</text>
+  <rect x="310" y="230" width="246" height="18" rx="4" fill="#286653"/>
+  <text x="566" y="244" class="mono" fill="#174437" font-size="12" font-weight="700">1,467.7 / 1,489.5 kB/s (Up/Down)</text>
+
+  <!-- Row 7: Raw cJTAG (1064 -> 175.6) -->
+  <text x="298" y="272" class="sans" fill="#15334a" font-size="12.5" font-weight="600" text-anchor="end">Raw cJTAG OScan1 (30 MHz TCKC)</text>
+  <rect x="310" y="258" width="176" height="18" rx="4" fill="#4f6d7a"/>
+  <text x="496" y="272" class="mono" fill="#15334a" font-size="12" font-weight="700">1,064 kB/s (1.06 MB/s)</text>
+
+  <!-- Row 8: WCH RVSWD (700.6 -> 115.6) -->
+  <text x="298" y="300" class="sans" fill="#15334a" font-size="12.5" font-weight="600" text-anchor="end">WCH RVSWD SRAM (24 MHz, CH32X315)</text>
+  <rect x="310" y="286" width="116" height="18" rx="4" fill="#225c87"/>
+  <text x="436" y="300" class="mono" fill="#15334a" font-size="12" font-weight="700">700.6 / 694.5 kB/s (R/W)</text>
+
+  <!-- Row 9: RISC-V cJTAG SBA (627.8 -> 103.6) -->
+  <text x="298" y="328" class="sans" fill="#15334a" font-size="12.5" font-weight="600" text-anchor="end">RISC-V cJTAG SBA (30 MHz TCKC)</text>
+  <rect x="310" y="314" width="104" height="18" rx="4" fill="#225c87"/>
+  <text x="424" y="328" class="mono" fill="#15334a" font-size="12" font-weight="700">626.7 / 627.8 kB/s (R/W)</text>
+
+  <!-- Row 10: WCH SDI (76.6 -> 12.6) -->
+  <text x="298" y="356" class="sans" fill="#15334a" font-size="12.5" font-weight="600" text-anchor="end">WCH 1-Wire SDI (10 MHz, CH32X315)</text>
+  <rect x="310" y="342" width="13" height="18" rx="3" fill="#225c87"/>
+  <text x="333" y="356" class="mono" fill="#15334a" font-size="12" font-weight="700">76.6 / 75.6 kB/s (R/W)</text>
+</svg>

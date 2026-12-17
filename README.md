@@ -2,31 +2,58 @@
 
 [简体中文](README.zh-CN.md) · [Wire protocol](firmware/docs/ProbeX-Protocol.md) · [Porting guide](firmware/ports/template/README.md) · [Downloads](https://github.com/probex-embedded/probex-firmware/releases/latest) · [BSD-3-Clause](LICENSE)
 
-**ProbeX is an open USB protocol for communicating with debug probes.** Debuggers, programmers and test tools can share one communication layer across target architectures, scan chains and board peripherals. This repository provides the protocol specification and a portable C11 firmware core.
+**One high-speed USB debug probe for Arm, RISC-V, WCH, FPGAs and peripheral fixtures.**
 
-## How ProbeX works
+ProbeX is an open USB debug protocol with a portable C11 firmware core. Host developers can reuse one communication layer across probes. Hardware developers can bring the core to their own MCU.
 
-### Portability across probes and targets
+## Why ProbeX?
 
-When a host connects, it asks the probe which interfaces, command sets and transfer limits it supports. A tool can adapt to a new probe without maintaining a feature table for every board.
+Embedded engineers, silicon bring-up teams, and hardware test benches often end up juggling a desk full of single-purpose tools: an Arm SWD dongle, a RISC-V JTAG/cJTAG probe, a proprietary WCH adapter, an FTDI cable for FPGAs, and a separate USB-to-UART converter.
 
-Hosts can use commands specific to Arm, RISC-V or WCH targets, or issue raw JTAG and cJTAG scans for direct control of a scan chain. All of these operations share session management, request matching and error handling.
+ProbeX brings these tools together over one USB connection. The probe tells the host which features are available when it connects.
 
-### Extensibility through independent tunnels
+- **Six debug transports and raw scans.** Use Arm SWD / JTAG, RISC-V JTAG / two-wire cJTAG (OScan1), or WCH single-wire SDI / two-wire RVSWD. FPGA tools and custom TAP chains can use raw JTAG and cJTAG scans directly.
+- **Peripherals and test fixtures.** Read target logs over USB CDC, access external NOR flash over SPI, or use GPIO for pin control, timed pulses and edge capture. [Ordered GPIO and SPI operations](firmware/docs/ProbeX-GPIO-Protocol.md) let a fixture coordinate pin changes with data transfers.
+- **Efficient bulk access.** The host submits a task and the probe executes the individual bus transactions locally, reducing USB round trips for memory transfers, register snapshots, bidirectional SEGGER RTT and live sampling.
 
-ProbeX groups related commands into logical tunnels. Each tunnel has its own identifier, version and command set. A board can expose SPI or GPIO alongside debugging without changing the meaning of existing debug commands.
+## How one protocol serves different probes
 
-To add a feature, firmware advertises a custom tunnel and supplies a handler through the [tunnel extension hooks](firmware/src/protocol/tunnel_dispatch.c). Clients that understand the new tunnel can discover and use it. Other clients can keep using the tunnels they know.
+**Discover capabilities at connection time.** The host queries available interfaces, clock rates and transfer limits. An onboard RISC-V probe and a general-purpose probe with peripheral interfaces share session management, request matching and error handling.
 
-### Fewer USB round trips
+**Extend the protocol through tunnels.** Each logical tunnel has its own identifier, version and command set. Firmware can [advertise a custom tunnel and provide a handler](firmware/src/protocol/tunnel_dispatch.c) for a new peripheral. Existing clients can keep using the tunnels they know. See the [wire specification](firmware/docs/ProbeX-Protocol.md) to build a host client.
 
-A memory block read or register snapshot can take many bus transactions. The host submits the operation once. The probe performs those transactions locally and returns the results together. For continuous data such as RTT logs and timed samples, the probe can stream batches within the host’s negotiated receive limit.
+## Measured Performance Highlights
 
-## Where to start
+These historical measurements use reference hardware and report USB payload throughput. Results vary by probe, target, clock and access method. WCH figures use a reference EVK. The SDI frequency is a timing reference.
 
-- **Build a host client.** Read the [wire specification](firmware/docs/ProbeX-Protocol.md) for capability discovery, frame layouts, command examples and error handling.
-- **Extend a peripheral.** See how [GPIO and SPI](firmware/docs/ProbeX-GPIO-Protocol.md) coordinate operation sequences and share pins.
-- **Use an existing probe.** Check the [board and wiring guide](firmware/README.md) and [download a matching image](https://github.com/probex-embedded/probex-firmware/releases/latest).
+![ProbeX USB Measured Throughput Benchmarks](firmware/docs/figures/probex-throughput-en.svg)
+
+| Workload | Interface & Clock | Measured Result | Notes |
+|---|---|---|---|
+| **Raw Bitstream Scan** | 30 MHz | **3.48 MB/s** (4-wire JTAG) · **1.06 MB/s** (2-wire cJTAG) | High-speed FPGA bitstream loading and raw TAP scanning |
+| **Arm SRAM & SEGGER RTT** | 30 MHz | SWD **2.32 / 2.31 MB/s** · JTAG **2.00 / 1.99 MB/s** | SWD SEGGER RTT reaches **2.01 / 1.96 MB/s** (Up/Down) |
+| **RISC-V Memory & SEGGER RTT** | 30 MHz | 4-wire JTAG **1.85 / 1.82 MB/s** · cJTAG **627 / 628 kB/s** | 4-wire JTAG SEGGER RTT reaches **1.47 / 1.49 MB/s** (Up/Down) |
+| **WCH QingKe Debug** | 24 MHz / 10 MHz | RVSWD **700.6 kB/s** (CH32X315) · SDI **76.6 kB/s** | Supports live in-session SDI → RVSWD switch |
+| **16-register snapshots** | 30 MHz | Arm SWD **1.66 ms** · RISC-V JTAG **584–632 µs** | Cortex-M4 took 1.659 ms in a batch versus 4.269 ms for individual reads |
+| **Free-running capture** | 30 MHz | SWD **381,100 samples/s** · RISC-V JTAG **202,847 samples/s** | One 4 B word per sample. Four discontiguous RISC-V regions totaling 16 B reached **49,536 sets/s** |
+
+## Supported hardware
+
+The HPM53xx reference port ships images for five boards. For another MCU, start with the [porting template](firmware/ports/template/README.md).
+
+| Board | Debug and peripherals | Wiring and updates |
+|---|---|---|
+| **HSLink Pro v1.2.1** | All six transports, nRESET, SPI, UART | VTref 1.7–5.0 V. Keep CherryUF2 |
+| **HPM5301EVK Lite** | All six transports, SPI, GPIO, UART | Fixed 3.3 V, TinyUF2 or XIP |
+| **HPM5300EVK** | All six transports, SPI, GPIO, UART | Fixed 3.3 V, TinyUF2 or XIP |
+| **ProbeX OB** (`HPM5100EVKRevB`) | RISC-V JTAG / cJTAG, UART | Onboard probe, TinyUF2 |
+| **akaLink Lite** | All six transports, nRESET, UART | UART shares TDI/TDO pins, TinyUF2 |
+
+## Quick start
+
+1. Check your model, voltage levels and bootloader in the [board and wiring guide](firmware/README.md).
+2. Download the image bundle from the [latest release](https://github.com/probex-embedded/probex-firmware/releases/latest) and verify its checksum.
+3. If the matching UF2 loader is installed, enter bootloader mode, copy the correct `.uf2` file to the mounted drive and wait for reboot. Use only UF2 application updates on HSLink Pro. Writing an XIP image overwrites the existing bootloader.
 
 ## Bring ProbeX to another MCU
 
@@ -41,7 +68,3 @@ cmake --build firmware/build/core --target probex_core
 ```
 
 See the [Cortex-M7 example](firmware/ports/cortex_m7/README.md) for a cross-build. Run `./scripts/check_portability.sh` from `firmware/` to check feature combinations and run offline tests.
-
-## Use a reference board
-
-The current HPM53xx port includes HSLink Pro, akaLink Lite, ProbeX OB, HPM5300EVK and HPM5301EVK Lite. Check the [board and wiring guide](firmware/README.md) before choosing a [firmware image](https://github.com/probex-embedded/probex-firmware/releases/latest). On HSLink Pro, use the matching UF2 application to preserve CherryUF2.
