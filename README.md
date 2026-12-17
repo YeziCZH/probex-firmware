@@ -2,25 +2,35 @@
 
 [简体中文](README.zh-CN.md) · [Wire protocol](firmware/docs/ProbeX-Protocol.md) · [Porting guide](firmware/ports/template/README.md) · [Downloads](https://github.com/probex-embedded/probex-firmware/releases/latest) · [BSD-3-Clause](LICENSE)
 
-**ProbeX is an open USB debug protocol. The host describes a task and the probe runs timing-sensitive operations close to the target.** This repository contains the protocol specification and a portable C11 firmware core.
+**ProbeX is an open USB protocol for communicating with debug probes.** Debuggers, programmers and test tools can share one communication layer across target architectures, scan chains and board peripherals. This repository provides the protocol specification and a portable C11 firmware core.
 
-## Why run debug tasks on the probe?
+## How ProbeX works
 
-When the host requests each sample separately, USB latency and host scheduling affect the time between readings.
+### Portability across probes and targets
 
-With ProbeX timed capture, the host sends the address, interval and sample count in one request. The probe schedules reads on its own clock and returns samples in batches. On supported targets, the CPU can keep running throughout the capture.
+When a host connects, it asks the probe which interfaces, command sets and transfer limits it supports. A tool can adapt to a new probe without maintaining a feature table for every board.
 
-## How one protocol serves different probes
+Hosts can use commands specific to Arm, RISC-V or WCH targets, or issue raw JTAG and cJTAG scans for direct control of a scan chain. All of these operations share session management, request matching and error handling.
 
-- **Fewer USB round trips.** For a memory block or register snapshot, the probe performs the individual target accesses locally and returns the results together.
-- **Capabilities discovered at connection time.** Each probe reports its debug interfaces, transfer limits and optional peripherals. A single host tool can enable the features that each board supports.
-- **Direct control when needed.** Use memory and register operations for routine debugging. FPGA tools and custom debug sequences can also drive a scan chain through raw JTAG or cJTAG scans.
+### Extensibility through independent tunnels
 
-Building a host client? The [wire specification](firmware/docs/ProbeX-Protocol.md) covers session setup, frame layouts, complete examples and error handling. Follow the [command dispatcher](firmware/src/protocol/tunnel_dispatch.c) to see how the firmware routes requests.
+ProbeX groups related commands into logical tunnels. Each tunnel has its own identifier, version and command set. A board can expose SPI or GPIO alongside debugging without changing the meaning of existing debug commands.
+
+To add a feature, firmware advertises a custom tunnel and supplies a handler through the [tunnel extension hooks](firmware/src/protocol/tunnel_dispatch.c). Clients that understand the new tunnel can discover and use it. Other clients can keep using the tunnels they know.
+
+### Fewer USB round trips
+
+A memory block read or register snapshot can take many bus transactions. The host submits the operation once. The probe performs those transactions locally and returns the results together. For continuous data such as RTT logs and timed samples, the probe can stream batches within the host’s negotiated receive limit.
+
+## Where to start
+
+- **Build a host client.** Read the [wire specification](firmware/docs/ProbeX-Protocol.md) for capability discovery, frame layouts, command examples and error handling.
+- **Extend a peripheral.** See how [GPIO and SPI](firmware/docs/ProbeX-GPIO-Protocol.md) coordinate operation sequences and share pins.
+- **Use an existing probe.** Check the [board and wiring guide](firmware/README.md) and [download a matching image](https://github.com/probex-embedded/probex-firmware/releases/latest).
 
 ## Bring ProbeX to another MCU
 
-The host speaks the same protocol across probe designs. The [shared core](firmware/src/) handles sessions, command routing and target operations for Arm, RISC-V and WCH. A port supplies timing, interrupts and USB support through the [platform interface](firmware/src/pal/probex_pal.h). The [board interface](firmware/boards/board_hal.h) controls pins, electrical capabilities and scan operations.
+The [shared core](firmware/src/) handles sessions, command routing and target operations for Arm, RISC-V and WCH. A port supplies timing, interrupts and USB support through the [platform interface](firmware/src/pal/probex_pal.h). The [board interface](firmware/boards/board_hal.h) controls pins, electrical capabilities and scan operations.
 
 Build the core as a static library with the [template port](firmware/ports/template/README.md). Set `CHERRYUSB_DIR` to a local CherryUSB checkout. This build needs no board SDK.
 

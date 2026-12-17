@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="272" viewBox="0 0 1200 272" role="img" aria-labelledby="title">
-  <title id="title">ProbeX — the host requests a capture, the probe samples locally and returns batches</title>
+  <title id="title">ProbeX — host tools share a USB session for target debugging, raw scans and peripheral access</title>
   <rect width="1200" height="272" rx="16" fill="#091a27"/>
   <g font-family="DejaVu Sans, sans-serif">
     <text x="48" y="59" fill="#5af2cd" font-size="18" font-weight="bold" letter-spacing="3">OPEN USB PROTOCOL</text>
@@ -7,19 +7,18 @@
     <text x="49" y="222" fill="#bdcedc" font-size="24">Portable debug firmware</text>
   </g>
   <g font-family="DejaVu Sans, sans-serif" text-anchor="middle" font-size="23" font-weight="bold">
-    <rect x="466" y="91" width="157" height="90" rx="14" fill="#142f45" stroke="#84aeff" stroke-width="2"/>
-    <text x="545" y="144" fill="#d9e9ff">Host</text>
-    <rect x="924" y="53" width="228" height="166" rx="14" fill="#103b40" stroke="#5af2cd" stroke-width="2"/>
-    <text x="1038" y="91" fill="#5af2cd">Probe</text>
-    <path d="M951 152H974V132H997V144H1020V112H1043V126H1066V149H1089V136H1125" stroke="#5af2cd" stroke-width="3" fill="none"/>
-    <g font-size="18" font-weight="normal" fill="#d6e5ef">
-      <text x="1038" y="194">Local sampling</text>
-      <text x="774" y="92">Capture request</text>
-      <text x="774" y="196">Sample batches</text>
-    </g>
-    <path d="M645 112H896" stroke="#84aeff" stroke-width="3"/>
-    <path d="M886 104L902 112L886 120Z" fill="#84aeff"/>
-    <path d="M651 159H902" stroke="#5af2cd" stroke-width="3"/>
-    <path d="M661 151L645 159L661 167Z" fill="#5af2cd"/>
+    <rect x="456" y="93" width="160" height="86" rx="14" fill="#142f45" stroke="#84aeff" stroke-width="2"/>
+    <text x="536" y="144" fill="#e0edff">Host tools</text>
+    <path d="M616 136H690M852 136H890V58H920M890 136H920M890 136V214H920" fill="none" stroke="#7195ad" stroke-width="3"/>
+    <circle cx="890" cy="136" r="5" fill="#5af2cd"/>
+    <rect x="690" y="93" width="162" height="86" rx="14" fill="#103b40" stroke="#5af2cd" stroke-width="2"/>
+    <text x="771" y="131" fill="#5af2cd">ProbeX</text>
+    <text x="771" y="158" fill="#bdcedc" font-weight="normal" font-size="18">USB session</text>
+    <rect x="920" y="29" width="238" height="58" rx="10" fill="#5af2cd" fill-opacity=".1"/>
+    <text x="1039" y="66" fill="#5af2cd">Target debug</text>
+    <rect x="920" y="107" width="238" height="58" rx="10" fill="#84aeff" fill-opacity=".1"/>
+    <text x="1039" y="144" fill="#84aeff">Raw scans</text>
+    <rect x="920" y="185" width="238" height="58" rx="10" fill="#ffba72" fill-opacity=".1"/>
+    <text x="1039" y="222" fill="#ffba72">Peripherals</text>
   </g>
 </svg>
