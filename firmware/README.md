@@ -1,10 +1,10 @@
-# ProbeX Firmware v0.5.0 (USB V2.0)
+# ProbeX Firmware
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-**One high-speed USB debug probe for Arm, RISC-V, WCH QingKe, and FPGAs — plus live memory capture, SEGGER RTT, SPI/GPIO fixture control, and an independent UART bridge.**
+The [ProbeX USB protocol](docs/ProbeX-Protocol.md) defines how hosts communicate with debug probes. A portable C11 core handles sessions, command dispatch and target access. To bring it to another MCU, start with the [porting template](ports/template/README.md) and implement the platform, USB and board interfaces.
 
-ProbeX runs debug state machines, high-speed scan engines, and bulk memory loops locally on the probe over a frozen **USB V2.0 binary protocol** (`8,188 B` max frame, driverless WinUSB on Windows). Instead of keeping separate J-Link, WCH-Link, and USB-UART adapters on your desk, one `.uf2` firmware gives you six debug transports and peripheral tunnels with unified support across **OpenOCD**, **probe-rs**, **openFPGALoader**, and the ProbeX host tools.
+This guide covers wiring, features and installation for the HPM53xx reference port. Available tunnels vary by board. Discover them at connection time.
 
 ---
 
@@ -43,8 +43,8 @@ ProbeX runs debug state machines, high-speed scan engines, and bulk memory loops
 |---|---|---|
 | **Multi-MCU Engineering Bench** | **HSLink Pro v1.2.1** (1.7–5.0 V auto-level) or **HPM5301EVK Lite** (3.3 V) | Debug Arm Cortex-M, HPM/GD32 RISC-V, and WCH CH32 targets with one probe, while viewing target UART logs over the same USB cable. |
 | **Non-Intrusive Runtime Observation** | Arm SWD/JTAG or RISC-V JTAG/cJTAG | Stream **SEGGER RTT** at `1.5–2.0 MB/s` and sample up to 16 memory variables at up to `381 kS/s` without halting the CPU. |
-| **FPGA & External Flash Programming** | **HPM5301EVK Lite** / **HPM5300EVK** (Raw JTAG + SPI `0x11` v1.3) | Load FPGA bitstreams via `openFPGALoader -c probex` (`3.48 MB/s`), or program SPI NOR and passive-serial FPGAs directly over phased DMA SPI + `CDONE`/reset pins. |
-| **Production Test & Hardware Fixtures** | EVK boards with SPI `0x11` + GPIO `0x12` | Control reset/D-C/strap pins, capture signal edges, and execute ordered GPIO + SPI sequences over the same USB V2.0 session. |
+| **FPGA & External Flash Programming** | **HPM5301EVK Lite** / **HPM5300EVK** (Raw JTAG + SPI `0x11`) | Load FPGA bitstreams via `openFPGALoader -c probex` (`3.48 MB/s`), or program SPI NOR and passive-serial FPGAs directly over phased DMA SPI + `CDONE`/reset pins. |
+| **Production Test & Hardware Fixtures** | EVK boards with SPI `0x11` + GPIO `0x12` | Control reset/D-C/strap pins, capture signal edges, and execute ordered GPIO + SPI sequences over the same USB session. |
 | **Onboard Eval-Kit Debugger** | **ProbeX OB** (`HPM5100EVKRevB`) | Ready-to-use onboard RISC-V JTAG/cJTAG debugger with UART2 bridge and drag-and-drop UF2 upgrades. |
 
 ---
@@ -84,8 +84,8 @@ For USB timing diagnostics, build with `-DPROBEX_USB_STOP_TRACE=ON` (off by defa
 | Hardware | Debug Transports | Electrical & Peripherals | Firmware Format |
 |---|---|---|---|
 | **HSLink Pro v1.2.1** | All 6 (Arm SWD/JTAG, RISC-V JTAG/cJTAG, WCH SDI/RVSWD) + `nRESET` + SPI2 | External VTref sensing (`1.7–5.0 V`), `1.8/2.5/3.3/5.0 V` & `Auto` level presets, RGB status LED, UART2 CDC. | **`.uf2` (CherryUF2, required)** |
-| **HPM5301EVK Lite** | All 6 | Fixed 3.3 V I/O (`3.0–3.6 V`, no VTref sense), UART3 CDC, **SPI `0x11` v1.3** (inst 0; optional ext QSPI inst 1), **GPIO `0x12`**. | `.uf2` (TinyUF2) / `flash_xip` |
-| **HPM5300EVK** | All 6 | Fixed 3.3 V EVK rail, UART3 CDC, **SPI `0x11` v1.3** (inst 0), **GPIO `0x12`**. | `.uf2` (TinyUF2) / `flash_xip` |
+| **HPM5301EVK Lite** | All 6 | Fixed 3.3 V I/O (`3.0–3.6 V`, no VTref sense), UART3 CDC, **SPI `0x11`** (inst 0; optional ext QSPI inst 1), **GPIO `0x12`**. | `.uf2` (TinyUF2) / `flash_xip` |
+| **HPM5300EVK** | All 6 | Fixed 3.3 V EVK rail, UART3 CDC, **SPI `0x11`** (inst 0), **GPIO `0x12`**. | `.uf2` (TinyUF2) / `flash_xip` |
 | **ProbeX OB** (`HPM5100EVKRevB`) | RISC-V JTAG & cJTAG (OScan1) | Onboard RISC-V debugger with UART2 CDC (Arm & WCH disabled). | `.uf2` (TinyUF2) |
 | **akaLink Lite** | Arm SWD/JTAG, RISC-V 4-wire JTAG & cJTAG (OScan1), raw JTAG/cJTAG, WCH SDI &amp; RVSWD | Target 20-pin `J103` via SN74LVC1T45 level translators: fixed 3.3 V A-side and target `VTref` B-side, `VTref` ADC sense (`PB10`, 5.1k/5.1k divider, `1.7–5.0 V`) with loss detection, `nSRST` via `PA26`/Q104, status LEDs (`PB11`/`PB12`), UART2 CDC (`PA08`/`PA09`) shared with TDI/TDO. No programmable target supply. | .uf2 (TinyUF2) / `flash_xip` |
 
@@ -186,7 +186,7 @@ Entering TinyUF2 from firmware via `enter_bootloader` requires a loader that han
    - **OpenOCD**: `hpm_probex` (RISC-V / WCH) or `hpm_probex_dap` (Arm SWD / JTAG).
    - **probe-rs**: `hpmprobe` (`jtag`, `cjtag`, `armswd`, `armjtag`, `wchsdi`, `wchrvswd`).
    - **openFPGALoader**: `openFPGALoader -c probex`.
-   - **Custom Host Tools / Automation**: Integrate directly over the open [ProbeX USB V2.0 Protocol](docs/ProbeX-Protocol.md).
+   - **Custom Host Tools / Automation**: Integrate directly over the open [ProbeX USB Protocol](docs/ProbeX-Protocol.md).
 
 HPM boards default to 115200 8N1. Only akaLink Lite requires DTR high
 for CDC traffic. Continuous UART RX is checked every millisecond, and USB sends
@@ -200,6 +200,6 @@ flow control.
 
 | Document | What It Covers |
 |---|---|
-| **[ProbeX USB V2.0 Protocol Spec](docs/ProbeX-Protocol.md)** ([简体中文](docs/ProbeX-Protocol.zh-CN.md)) | Frozen wire frame format, session state machine, Control/RISC-V/Arm/Raw/WCH/SPI commands, full hex examples, and wire timing. |
+| **[ProbeX USB Protocol Spec](docs/ProbeX-Protocol.md)** ([简体中文](docs/ProbeX-Protocol.zh-CN.md)) | Frozen wire frame format, session state machine, Control/RISC-V/Arm/Raw/WCH/SPI commands, full hex examples, and wire timing. |
 | **[GPIO/PIN Tunnel `0x12` Spec](docs/ProbeX-GPIO-Protocol.md)** | Pin leases, timed actions, edge capture, and ordered GPIO + SPI scripting. |
 | **[ADC/DAC/PWM (`0x13–0x15`)](docs/ProbeX-Analog-PWM-Protocol.md) & [CAN (`0x16`)](docs/ProbeX-CAN-Protocol.md)** | Peripheral tunnel protocol drafts. |

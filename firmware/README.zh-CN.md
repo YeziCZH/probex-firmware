@@ -1,10 +1,10 @@
-# ProbeX 固件 v0.5.0（USB V2.0）
+# ProbeX 固件
 
 [English](README.md) | [简体中文](README.zh-CN.md)
 
-**一台高速 USB 调试器，打通 Arm、RISC-V、沁恒 WCH 与 FPGA——同时自带不停机实时采样、SEGGER RTT、SPI/GPIO 夹具控制与独立串口。**
+ProbeX 的 [USB 协议](docs/ProbeX-Protocol.zh-CN.md)定义主机和调试探针之间的通信方式。可移植的 C11 内核负责会话、命令分派和目标访问。移植到其他 MCU 时，从[移植模板](ports/template/README.md)开始，实现平台接口、USB 驱动和板级引脚控制。
 
-ProbeX 将调试协议状态机、高速扫描引擎与批量内存访问全部放在调试器本地闭环完成，通过冻结的 **USB V2.0 二进制协议**（`8,188 B` 满帧、Windows WinUSB 免驱）与主机通信。桌面不用再同时插着 J-Link、WCH-Link 和串口模块，一份 `.uf2` 固件覆盖六种调试传输与外设隧道，直接配合 **OpenOCD**、**probe-rs**、**openFPGALoader** 及 ProbeX 主机工具开箱使用。
+下文介绍当前 HPM53xx 参考移植的接线、调试能力和固件安装。各板型支持的通道不同，主机应在连接时查询。
 
 ---
 
@@ -43,8 +43,8 @@ ProbeX 将调试协议状态机、高速扫描引擎与批量内存访问全部�
 |---|---|---|
 | **多架构研发工位** | **HSLink Pro v1.2.1**（1.7–5.0 V 自动电平）或 **HPM5301EVK Lite**（3.3 V） | 一台调试器同时调试 Arm Cortex-M、HPM/GD32 RISC-V 和 WCH CH32，同一根 USB 线顺带看串口日志。 |
 | **不停机实时观测与波形抓取** | Arm SWD/JTAG 或 RISC-V JTAG/cJTAG | 目标核全速运行时，以 `1.5–2.0 MB/s` 跑 **SEGGER RTT**，或以最高 `381 kS/s` 周期抓取最多 16 路内存变量。 |
-| **FPGA 烧录与外部 Flash 编程** | **HPM5301EVK Lite** / **HPM5300EVK**（Raw JTAG + SPI `0x11` v1.3） | 用 `openFPGALoader -c probex` 高速下比特流（`3.48 MB/s`），或经由分阶段 DMA SPI + `CDONE`/复位脚直烧 NOR Flash 与被动配置 FPGA。 |
-| **产测工装与硬件夹具** | EVK 板卡（SPI `0x11` + GPIO `0x12`） | 在同一条 USB V2.0 会话里控制复位/D-C/配置脚、捕获边沿，或提交 GPIO + SPI 有序组合序列。 |
+| **FPGA 烧录与外部 Flash 编程** | **HPM5301EVK Lite** / **HPM5300EVK**（Raw JTAG + SPI `0x11`） | 用 `openFPGALoader -c probex` 高速下比特流（`3.48 MB/s`），或经由分阶段 DMA SPI + `CDONE`/复位脚直烧 NOR Flash 与被动配置 FPGA。 |
+| **产测工装与硬件夹具** | EVK 板卡（SPI `0x11` + GPIO `0x12`） | 在同一条 USB 会话里控制复位/D-C/配置脚、捕获边沿，或提交 GPIO + SPI 有序组合序列。 |
 | **开发板板载调试器** | **ProbeX OB**（`HPM5100EVKRevB`） | 开箱即用的板载 RISC-V JTAG / cJTAG 调试器，带 UART2 串口与拖拽式 UF2 升级。 |
 
 ---
@@ -84,8 +84,8 @@ USB 计时诊断默认关闭。构建时用 `-DPROBEX_USB_STOP_TRACE=ON` 开启�
 | 硬件型号 | 支持的调试传输 | 电气能力与扩展外设 | 固件格式 |
 |---|---|---|---|
 | **HSLink Pro v1.2.1** | 全 6 种（Arm SWD/JTAG、RISC-V JTAG/cJTAG、WCH SDI/RVSWD）+ `nRESET` + SPI2 | 外部 VTref ADC 采样（`1.7–5.0 V`）、`1.8/2.5/3.3/5.0 V` 与 `Auto` 自动跟随、RGB 状态灯、UART2 串口。 | **`.uf2`（CherryUF2，强制）** |
-| **HPM5301EVK Lite** | 全 6 种 | 固定 3.3 V I/O（`3.0–3.6 V`，无 VTref 采样）、UART3 串口、**SPI `0x11` v1.3**（实例 0；可选外部 QSPI 实例 1）、**GPIO `0x12`**。 | `.uf2`（TinyUF2）/ `flash_xip` |
-| **HPM5300EVK** | 全 6 种 | 固定 3.3 V EVK 电平、UART3 串口、**SPI `0x11` v1.3**（实例 0）、**GPIO `0x12`**。 | `.uf2`（TinyUF2）/ `flash_xip` |
+| **HPM5301EVK Lite** | 全 6 种 | 固定 3.3 V I/O（`3.0–3.6 V`，无 VTref 采样）、UART3 串口、**SPI `0x11`**（实例 0；可选外部 QSPI 实例 1）、**GPIO `0x12`**。 | `.uf2`（TinyUF2）/ `flash_xip` |
+| **HPM5300EVK** | 全 6 种 | 固定 3.3 V EVK 电平、UART3 串口、**SPI `0x11`**（实例 0）、**GPIO `0x12`**。 | `.uf2`（TinyUF2）/ `flash_xip` |
 | **ProbeX OB**（`HPM5100EVKRevB`） | RISC-V JTAG 与 cJTAG（OScan1） | 板载 RISC-V 调试器，配 UART2 串口（不含 Arm 与 WCH）。 | `.uf2`（TinyUF2） |
 | **akaLink Lite** | Arm SWD/JTAG、RISC-V 四线 JTAG 与 cJTAG（OScan1）、Raw JTAG/cJTAG、WCH SDI 与 RVSWD | 20-pin `J103` 目标接口经 SN74LVC1T45 电平转换：A 侧固定 3.3 V，B 侧跟随目标 `VTref`；`PB10` ADC 采样 `VTref`（5.1k/5.1k 分压，`1.7–5.0 V`）并检测掉压；`PA26`/Q104 控制 `nSRST`；状态灯 `PB11`/`PB12`；UART2 CDC（`PA08`/`PA09`）与 TDI/TDO 共用。无可编程目标供电。 | .uf2 (TinyUF2) / `flash_xip` |
 
@@ -186,7 +186,7 @@ python3 scripts/build_release.py hslink_pro_v121 probex_ob -j 4 -o dist/probes.z
    - **OpenOCD**：使用 `hpm_probex`（RISC-V / WCH）或 `hpm_probex_dap`（Arm SWD / JTAG）。
    - **probe-rs**：使用 `hpmprobe`（支持 `jtag`、`cjtag`、`armswd`、`armjtag`、`wchsdi`、`wchrvswd`）。
    - **openFPGALoader**：使用 `openFPGALoader -c probex`。
-   - **自研上位机 / 产测自动化**：直接对接公开的 [ProbeX USB V2.0 通信协议](docs/ProbeX-Protocol.zh-CN.md)。
+   - **自研上位机 / 产测自动化**：直接对接公开的 [ProbeX USB 通信协议](docs/ProbeX-Protocol.zh-CN.md)。
 
 HPM 板卡的 CDC 串口默认使用 115200 8N1，只有 akaLink Lite 要求 DTR 为高才能收发。固件每毫秒检查
 连续 UART RX 的进度，USB 直接从 DMA 接收缓冲区发送。缓冲容量有限，若主机长时间
@@ -198,6 +198,6 @@ HPM 板卡的 CDC 串口默认使用 115200 8N1，只有 akaLink Lite 要求 DTR
 
 | 文档 | 内容范围 |
 |---|---|
-| **[ProbeX USB V2.0 通信协议规格书](docs/ProbeX-Protocol.zh-CN.md)**（[English](docs/ProbeX-Protocol.md)） | 冻结的线协议帧格式、会话状态机、Control / RISC-V / Arm / Raw / WCH / SPI 命令参考、完整报文示例与物理层时序。 |
+| **[ProbeX USB 通信协议规格书](docs/ProbeX-Protocol.zh-CN.md)**（[English](docs/ProbeX-Protocol.md)） | 冻结的线协议帧格式、会话状态机、Control / RISC-V / Arm / Raw / WCH / SPI 命令参考、完整报文示例与物理层时序。 |
 | **[GPIO/PIN 隧道 `0x12` 规格书](docs/ProbeX-GPIO-Protocol.md)** | 引脚租约、定时动作、边沿采集以及 GPIO + SPI 有序联用。 |
 | **[ADC / DAC / PWM（`0x13–0x15`）](docs/ProbeX-Analog-PWM-Protocol.md) 与 [CAN（`0x16`）](docs/ProbeX-CAN-Protocol.md)** | 扩展外设隧道协议草案。 |

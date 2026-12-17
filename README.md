@@ -1,36 +1,45 @@
-# ProbeX HPM53xx v0.5.0
+![ProbeX — Open USB protocol and portable debug firmware](firmware/docs/figures/probex-header.svg)
 
-[中文构建与接线说明](firmware/README.zh-CN.md) · [Build and wiring](firmware/README.md) · [License](LICENSE)
+[简体中文](README.zh-CN.md) · [Wire protocol](firmware/docs/ProbeX-Protocol.md) · [Porting guide](firmware/ports/template/README.md) · [Downloads](https://github.com/probex-embedded/probex-firmware/releases/latest) · [BSD-3-Clause](LICENSE)
 
-本源码包支持 HPM5300EVK、HPM5301EVK Lite、HSLink Pro v1.2.1、akaLink Lite 和 ProbeX OB。各板的调试接口和外设能力不同。上位机应通过协议查询可用功能。
+**ProbeX is an open USB protocol for debug probes, with a portable C11 firmware core.** Build a host client, bring up a probe on your own MCU, or use an existing board to debug a target.
 
-This source release covers five HPM53xx board profiles. The SDK and toolchain are external dependencies. The release script builds images locally without accessing hardware.
+A debugger can ask the probe to read a block of memory, capture a register snapshot or sample a variable while the target runs. The probe executes the low-level wire transactions locally. If your tool needs direct control of a scan chain, it can send raw JTAG or cJTAG scans over the same connection.
 
-## Build
+## Your first 13 bytes
 
-Use Python 3.9+, Bash, Ninja, CMake, HPM SDK and the Andes RISC-V toolchain. Set `HPM_SDK_BASE`, `GNURISCV_TOOLCHAIN_PATH` and `HPM_SDK_TOOLCHAIN_VARIANT=nds-gcc`. The release was checked with HPM SDK 1.13.0 and GCC 14.2.0.
+A host starts a session with `HELLO`. Here is a complete request that requests no optional features and advertises an 8,180-byte receive window.
 
-```sh
-cd firmware
-python3 scripts/build_release.py --list
-python3 scripts/build_release.py --images-only
+```text
+00 00 01 00 05 00 01 00   02 02 00 f4 1f
+└──── 8-byte header ───┘   └─── body ───┘
 ```
 
-The default output is `firmware/dist/probex-firmware.zip`. HSLink Pro v1.2.1 requires its existing CherryUF2 loader. Use only its matching UF2 application.
+The first byte selects the control tunnel. The probe echoes tag `01 00` so the host can match the reply. Once the handshake succeeds, ask the probe what it supports.
 
-## Offline checks
+| Host request | What the client learns |
+|---|---|
+| `GET_FIRMWARE_INFO` | Which firmware and board profile are running |
+| `ENUM_TUNNELS` | Which command sets are available, including optional SPI and GPIO |
+| `GET_LIMITS` | How large a request or reply can be and how many requests to queue |
+| `ENUM_DEBUG_TRANSPORTS` | Which target interfaces the probe can drive |
+
+The [wire specification](firmware/docs/ProbeX-Protocol.md) includes request bytes, response layouts and error handling. For a working implementation, follow [frame dispatch](firmware/src/protocol/tunnel_dispatch.c) into the [control handler](firmware/src/protocol/tunnel_control.c).
+
+## Bring ProbeX to another MCU
+
+The host speaks the same protocol across probe designs. The [shared core](firmware/src/) handles sessions, command routing and target operations for Arm, RISC-V and WCH. A port supplies timing, interrupts and USB support through the [platform interface](firmware/src/pal/probex_pal.h). The [board interface](firmware/boards/board_hal.h) controls pins, electrical capabilities and scan operations.
+
+Build the core as a static library with the [template port](firmware/ports/template/README.md). Set `CHERRYUSB_DIR` to a local CherryUSB checkout. This build needs no board SDK.
 
 ```sh
-cd firmware
-./scripts/check_portability.sh
-mkdir -p ../out/firmware-api
-doxygen Doxyfile
+cmake -S firmware -B firmware/build/core -G Ninja \
+  -DPROBEX_PORT=template -DPROBEX_CHERRYUSB_DIR="$CHERRYUSB_DIR"
+cmake --build firmware/build/core --target probex_core
 ```
 
-The portability checks report skipped stages when dependencies are missing. Set `ARM_GCC_BIN` and `ARM_GCC_SYSINC` for the optional Cortex-M7 cross-build.
+See the [Cortex-M7 example](firmware/ports/cortex_m7/README.md) for a cross-build. Run `./scripts/check_portability.sh` from `firmware/` to check feature combinations and run offline tests.
 
-## USB V2.0
+## Use a reference board
 
-[中文协议](firmware/docs/ProbeX-Protocol.zh-CN.md) · [Wire protocol](firmware/docs/ProbeX-Protocol.md) · [GPIO and SPI](firmware/docs/ProbeX-GPIO-Protocol.md)
-
-The host must append a zero-length packet when the Bulk OUT transfer length is an exact multiple of the endpoint maximum packet size.
+The current HPM53xx port includes HSLink Pro, akaLink Lite, ProbeX OB, HPM5300EVK and HPM5301EVK Lite. Check the [board and wiring guide](firmware/README.md) before choosing a [firmware image](https://github.com/probex-embedded/probex-firmware/releases/latest). On HSLink Pro, use the matching UF2 application to preserve CherryUF2.
