@@ -43,7 +43,7 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 
 | 板卡 | 调试与外设 | 接线与升级 |
 |---|---|---|
-| **HSLink Pro v1.2.1** | 六种调试接口、nRESET、SPI、UART | VTref 1.7–5.0 V，保留 CherryUF2 |
+| **HSLink Pro v1.2.1 / v1.3.1** | 六种调试接口、nRESET、SPI、UART | VTref 1.7–5.0 V，保留 CherryUF2 |
 | **HPM5301EVK Lite** | 六种调试接口、SPI、GPIO、UART | 固定 3.3 V，TinyUF2 或 XIP |
 | **HPM5300EVK** | 六种调试接口、SPI、GPIO、UART | 固定 3.3 V，TinyUF2 或 XIP |
 | **ProbeX OB**（`HPM5100EVKRevB`） | RISC-V JTAG / cJTAG、UART | 板载调试器，TinyUF2 |

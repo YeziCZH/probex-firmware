@@ -83,7 +83,7 @@ USB 计时诊断默认关闭。构建时用 `-DPROBEX_USB_STOP_TRACE=ON` 开启�
 
 | 硬件型号 | 支持的调试传输 | 电气能力与扩展外设 | 固件格式 |
 |---|---|---|---|
-| **HSLink Pro v1.2.1** | 全 6 种（Arm SWD/JTAG、RISC-V JTAG/cJTAG、WCH SDI/RVSWD）+ `nRESET` + SPI2 | 外部 VTref ADC 采样（`1.7–5.0 V`）、`1.8/2.5/3.3/5.0 V` 与 `Auto` 自动跟随、RGB 状态灯、UART2 串口。 | **`.uf2`（CherryUF2，强制）** |
+| **HSLink Pro v1.2.1 / v1.3.1** | 全 6 种（Arm SWD/JTAG、RISC-V JTAG/cJTAG、WCH SDI/RVSWD）+ `nRESET` + SPI2 | 外部 VTref ADC 采样（`1.7–5.0 V`）、`1.8/2.5/3.3/5.0 V` 与 `Auto` 自动跟随、RGB 状态灯、UART2 串口。 | **`.uf2`（CherryUF2，强制）** |
 | **HPM5301EVK Lite** | 全 6 种 | 固定 3.3 V I/O（`3.0–3.6 V`，无 VTref 采样）、UART3 串口、**SPI `0x11`**（实例 0；可选外部 QSPI 实例 1）、**GPIO `0x12`**。 | `.uf2`（TinyUF2）/ `flash_xip` |
 | **HPM5300EVK** | 全 6 种 | 固定 3.3 V EVK 电平、UART3 串口、**SPI `0x11`**（实例 0）、**GPIO `0x12`**。 | `.uf2`（TinyUF2）/ `flash_xip` |
 | **ProbeX OB**（`HPM5100EVKRevB`） | RISC-V JTAG 与 cJTAG（OScan1） | 板载 RISC-V 调试器，配 UART2 串口（不含 Arm 与 WCH）。 | `.uf2`（TinyUF2） |
@@ -93,11 +93,13 @@ HPM53xx 发布配置使用 FGPIO 扫描。[发布打包脚本](scripts/package_r
 
 **HPM5300EVK 与 HPM5301EVK Lite** 共用四线 RISC-V JTAG 的 FGPIO 定时采样实现。采集单个 4 字节区域时，符合时钟和周期要求的短帧、跨帧及连续采集均可使用 GPTMR1，默认配置为 4 个缓冲区。HPM5300EVK 使用 HPM5361 模拟 Lite，构建时将 `PROBEX_BOARD` 和 `BOARD` 都设为 `hpm5300evk`，以保留该板的时钟初始化和板型标识。
 
-**ProbeX Lite** 是产品系列名。HSLink Pro v1.2.1（`hslink_pro_v121`，板型 ID 3）和 akaLink Lite（`akalink_lite`，板型 ID 6）共用这个 USB 产品名。按板型选择固件，通过 `ENUM_TUNNELS` 确认外设能力。
+**ProbeX Lite** 是产品系列名。HSLink Pro（`hslink_pro_v121`，板型 ID 3）和 akaLink Lite（`akalink_lite`，板型 ID 6）共用这个 USB 产品名。按板型选择固件，通过 `ENUM_TUNNELS` 确认外设能力。
+
+HSLink Pro v1.2.1 和 v1.3.1 共用 `hslink_pro_v121` UF2。固件读取 eFuse（OTP 第 70 字的高 24 位）识别硬件。v1.3.1 需要 `0x010301`，其他 1.3.x 版本保持目标端口关闭。未写入版本时沿用 v1.0 配置。
 
 使用 cJTAG 后，首次请求 TAP 复位的四线 JTAG 配置会在识别目标前额外发送 23 个 TMS 高电平时钟和 1 个低电平时钟，使目标从 OScan1 回到四线模式。释放引脚或重建 USB 会话仍会保留同步请求，整个过程不触发 nRESET。
 
-**HSLink Pro v1.2.1 外部 SPI** 使用调试口上的 SPI2，对应逻辑实例 0。TCK（PB11）接 SCLK，TDI（PB13）接 MOSI，TDO（PB12）接 MISO，TMS（PA29）接低有效片选，同时连接地线与 VTref。使用前先释放调试会话。默认固件支持单线 SPI 模式 0–3、DMA、全双工、半双工、跨帧保持片选和分阶段传输。不支持双线、四线或 FPGA 配置 GPIO。
+**HSLink Pro 外部 SPI** 使用调试口上的 SPI2，对应逻辑实例 0。TCK（PB11）接 SCLK，TDI（PB13）接 MOSI，TDO（PB12）接 MISO，TMS（PA29）接低有效片选，同时连接地线与 VTref。使用前先释放调试会话。默认固件支持单线 SPI 模式 0–3、DMA、全双工、半双工、跨帧保持片选和分阶段传输。不支持双线、四线或 FPGA 配置 GPIO。
 
 **ProbeX Lite（akaLink Lite）** 与 HSLink Pro v1.2.1 共用 FGPIO 扫描引擎和离散时钟表。Arm SWD、Arm JTAG、RISC-V JTAG 和 cJTAG OScan1 的频率范围为 100 kHz 至 30 MHz，WCH SDI 参考时钟为 100 kHz 至 9 MHz，短帧 RVSWD 为 100 kHz 至 20 MHz。另支持 Raw JTAG 和 cJTAG。SWIO 接 J103.7，SWCLK 接 J103.9。akaLink Lite 默认构建 TinyUF2 应用。
 ```sh
@@ -147,7 +149,7 @@ ProbeX OB 与 Lite 共用 RV32 原生调试命令和 JTAG/cJTAG 连续采样逻�
 - HSLink Pro v1.2.1 在 RVSWD 模式下以推挽方式驱动 SWCLK。20 MHz 常规和窄应答模式下，SRAM 连续传输在换向时采样 SWIO，线电平持续为低时保留完整等待。读写均逐帧检查 ACK，每组最多 32 字节，组末读取 ABSTRACTCS。读取结果在整组检查通过后交付。Release UF2 固件在暂停的 CH32X315 上实测 30 组，每组每方向传输 8 次 16 KiB，读取中位数为 558.1 kB/s，写入中位数为 571.3 kB/s。CH32V407 在相同条件下保留窄应答采样，读取和写入中位数分别为 555.0 和 618.9 kB/s。
 - **HSLink Pro 的 RVSWD 时钟**支持 100 kHz、500 kHz、1 MHz、2 MHz、5 MHz、10 MHz、15 MHz、20 MHz。
 - **HSLink Pro 的 SDI 时序参考频率**支持 100 kHz、500 kHz、1 MHz、2 MHz、5 MHz、6 MHz、9 MHz。
-- **HSLink Pro 复位极性**按探针硬件版本选择。释放 `nRESET` 时，v1.0 的 PB15 输出高电平，v1.2.1 的 PB15 输出低电平。OTP 未写入硬件版本时按 v1.0 处理。
+- **HSLink Pro 复位极性**按探针硬件版本选择。释放 `nRESET` 时，v1.0 的 PB15 输出高电平，v1.2.1 和 v1.3.1 的 PB15 输出低电平。OTP 未写入硬件版本时按 v1.0 处理。
 - **HPM5301EVK Lite / HPM5300EVK**：调试口为固定 3.3 V 逻辑电平且无 VTref 互锁，接 1.8 V 等非 3.3 V 目标须外加电平转换。SPI 实例 0 与调试口共用引脚（Lite 对应 `J5.13` CS#、`J5.5` SCK、`J5.9` MISO/IO1、`J5.7` MOSI/IO0），固件自动互斥；FPGA 配置复位为 `J3.11`，默认 `CDONE` 为 `J3.13`。
 - **akaLink Lite**：目标 JTAG 使用 20-pin `J103` IDC 接口并经 SN74LVC1T45 电平转换：`J103.5` TDI = `PA08`（`U110`）、`J103.7` TMS/SWDIO = `PA28`（`U111`，方向由 `PA30` 控制）、`J103.9` TCK = `PA27`（`U112`）、`J103.13` TDO = `PA09`（`U113`）、`J103.15` nSRST 由 `PA26` 经 Q104 开漏拉低（`PA26` 高电平断言复位），`J103.1` `VTref` 接电平转换器 B 侧和 `PB10` ADC0.2 分压输入。`J102`（`PA04–PA07`、`RESETN`）是探针 MCU 自身的烧录调试口，不是目标接口。调试采集和 `nRESET` 断言要求 `VTref` 处于匹配范围（`1.7–5.0 V`）；持续掉压会释放目标侧引脚并重置会话。A 侧固定为 3.3 V，目标侧由硬件跟随 VTref。`Control 0x27` 只上报只读 Auto（预设 5，掩码 `0x0020`），`io_mv` 取自 VTref，不提供可编程目标供电。UART2 CDC 与 TDI/TDO 共用 `PA08`/`PA09`，仅在 SWD、SDI、RVSWD 或 cJTAG 会话中且主机置位 DTR 时启用。其他情况下保留 CDC 枚举，丢弃主机写入的数据，引脚由 GPIO 控制。通过 `enter_bootloader` 可分别选择 TinyUF2 或 ROM ISP。
 

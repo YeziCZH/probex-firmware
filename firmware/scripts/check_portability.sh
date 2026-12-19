@@ -439,6 +439,9 @@ fi
 gcc -std=c11 -Wall -Wextra -Werror "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
     tests/akalink_vtref_test.c -o "${WORK}/akalink_vtref_test"
 "${WORK}/akalink_vtref_test"
+gcc -std=c11 -Wall -Wextra -Werror -I "${FW_DIR}/boards" \
+    tests/hslink_revision_test.c -o "${WORK}/hslink_revision_test"
+"${WORK}/hslink_revision_test"
 gcc -std=c11 -Wall -Wextra -Werror "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
     tests/akalink_led_test.c -o "${WORK}/akalink_led_test"
 "${WORK}/akalink_led_test"

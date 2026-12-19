@@ -13,8 +13,8 @@
 #include "probex_protocol.h"
 
 enum {
-    rgb_pin = 7U,
-    rgb_legacy_pin = 2U,
+    rgb_spi_pin = 7U,
+    rgb_gpio_pin = 2U,
     rgb_spi_hz = 8000000U,
     rgb_frame_bytes = 32U,
 };
@@ -23,7 +23,7 @@ static uint32_t s_grb_colors[PROBEX_STATUS_LED_ERROR + 1U];
 static uint32_t s_rgb_color = UINT32_MAX;
 static uint8_t s_rgb_brightness;
 static bool s_rgb_transmitting;
-static bool s_rgb_legacy;
+static bool s_rgb_bitbang;
 static uint32_t s_rgb_zero_high;
 static uint32_t s_rgb_one_high;
 static uint32_t s_rgb_bit_cycles;
@@ -50,16 +50,16 @@ static inline ATTR_ALWAYS_INLINE void rgb_wait_until(uint32_t deadline)
 
 static PROBER_DEBUG_RAMFUNC __attribute__((noinline)) void rgb_send_gpio(uint32_t grb)
 {
-    /* Legacy WS2812 bit-banging is the intentional exception: 1.25 us bit
+    /* WS2812 bit-banging is the intentional exception: 1.25 us bit
      * cells require all interrupts off. v1.2+ uses SPI with no global lock. */
     const uint32_t irq = probex_pal_irq_lock();
     uint32_t edge = probex_pal_cycles32_now();
     for (uint32_t mask = 1U << 23U; mask != 0U; mask >>= 1U) {
         const uint32_t high = (grb & mask) != 0U ? s_rgb_one_high : s_rgb_zero_high;
         rgb_wait_until(edge);
-        gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, rgb_legacy_pin, 1U);
+        gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, rgb_gpio_pin, 1U);
         rgb_wait_until(edge + high);
-        gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, rgb_legacy_pin, 0U);
+        gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, rgb_gpio_pin, 0U);
         edge += s_rgb_bit_cycles;
     }
     probex_pal_irq_unlock(irq);
@@ -67,29 +67,27 @@ static PROBER_DEBUG_RAMFUNC __attribute__((noinline)) void rgb_send_gpio(uint32_
 
 bool probex_board_status_led_init(void)
 {
-    /* CherryDAP uses PA02 for v1.0/v1.1 and PA07 for v1.2/v1.3. */
-    const uint32_t revision = hslink_hardware_version() >> 8U;
-    s_rgb_legacy = revision == 0x0100U || revision == 0x0101U;
-    hslink_set_status_led_brightness(s_rgb_legacy ? 5U : 3U);
-    if (s_rgb_legacy) {
+    s_rgb_bitbang = hslink_revision()->rgb_bitbang;
+    hslink_set_status_led_brightness(s_rgb_bitbang ? 5U : 3U);
+    if (s_rgb_bitbang) {
         const uint32_t cpu_mhz = clock_get_frequency(clock_cpu0) / 1000000U;
         /* WS2812 bit cell: 1.25 us, with 340 ns or 870 ns high time. */
         s_rgb_zero_high = cpu_mhz * 340U / 1000U;
         s_rgb_one_high = cpu_mhz * 870U / 1000U;
         s_rgb_bit_cycles = cpu_mhz * 1250U / 1000U;
-        gpiom_set_pin_controller(HPM_GPIOM, GPIO_DO_GPIOA, rgb_legacy_pin, gpiom_soc_gpio0);
-        gpiom_enable_pin_visibility(HPM_GPIOM, GPIO_DO_GPIOA, rgb_legacy_pin, gpiom_soc_gpio0);
-        gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, rgb_legacy_pin, 0U);
+        gpiom_set_pin_controller(HPM_GPIOM, GPIO_DO_GPIOA, rgb_gpio_pin, gpiom_soc_gpio0);
+        gpiom_enable_pin_visibility(HPM_GPIOM, GPIO_DO_GPIOA, rgb_gpio_pin, gpiom_soc_gpio0);
+        gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, rgb_gpio_pin, 0U);
         HPM_IOC->PAD[IOC_PAD_PA02].FUNC_CTL = IOC_PA02_FUNC_CTL_GPIO_A_02;
-        gpio_set_pin_output(HPM_GPIO0, GPIO_DO_GPIOA, rgb_legacy_pin);
+        gpio_set_pin_output(HPM_GPIO0, GPIO_DO_GPIOA, rgb_gpio_pin);
         return true;
     }
 
-    gpiom_set_pin_controller(HPM_GPIOM, GPIO_DO_GPIOA, rgb_pin, gpiom_soc_gpio0);
-    gpiom_enable_pin_visibility(HPM_GPIOM, GPIO_DO_GPIOA, rgb_pin, gpiom_soc_gpio0);
-    gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, rgb_pin, 0U);
+    gpiom_set_pin_controller(HPM_GPIOM, GPIO_DO_GPIOA, rgb_spi_pin, gpiom_soc_gpio0);
+    gpiom_enable_pin_visibility(HPM_GPIOM, GPIO_DO_GPIOA, rgb_spi_pin, gpiom_soc_gpio0);
+    gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, rgb_spi_pin, 0U);
     HPM_IOC->PAD[IOC_PAD_PA07].FUNC_CTL = IOC_PA07_FUNC_CTL_GPIO_A_07;
-    gpio_set_pin_output(HPM_GPIO0, GPIO_DO_GPIOA, rgb_pin);
+    gpio_set_pin_output(HPM_GPIO0, GPIO_DO_GPIOA, rgb_spi_pin);
     HPM_IOC->PAD[IOC_PAD_PA07].PAD_CTL =
         (HPM_IOC->PAD[IOC_PAD_PA07].PAD_CTL & ~IOC_PAD_PAD_CTL_PS_MASK) | IOC_PAD_PAD_CTL_PE_MASK;
 
@@ -152,7 +150,7 @@ void probex_board_status_led_poll(probex_status_led_state_t state)
     if (color == s_rgb_color)
         return;
 
-    if (s_rgb_legacy) {
+    if (s_rgb_bitbang) {
         rgb_send_gpio(color);
         s_rgb_color = color;
         return;

@@ -359,6 +359,7 @@ if(PROBEX_BOARD STREQUAL "hslink_pro_v121" OR PROBEX_BOARD STREQUAL "akalink_lit
         sdk_app_src(boards/akalink_lite/board_backend.c)
     else()
         sdk_compile_definitions(-DPROBEX_USE_SCAN_OVERLAY=0)
+        sdk_ld_options("-Wl,--wrap=init_usb0_pins")
         sdk_app_src(boards/hslink_pro_v121/hardware_version.c boards/hslink_pro_v121/status_led.c)
         target_compile_definitions(app PRIVATE PROBEX_ENABLE_SPI0_DMA=1
             PROBEX_HSLINK_EXTERNAL_SPI2=1 PROBEX_SPI_NO_CONFIG_IO=1)

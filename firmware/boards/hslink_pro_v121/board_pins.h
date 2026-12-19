@@ -46,8 +46,8 @@
 #error "CDC UART RX and TX require distinct DMA channels"
 #endif
 
-/* HSLink Pro v1.2.1 MCU and level-translated target connector. */
-#define PROBER_BOARD_JTAG_PAD_GROUP_NAME         "HSLink Pro v1.2.1 GPIO"
+/* HSLink Pro MCU and level-translated target connector. */
+#define PROBER_BOARD_JTAG_PAD_GROUP_NAME         "HSLink Pro GPIO"
 #define PROBER_BOARD_JTAG_REQUIRES_ISOLATION     0
 #define PROBER_BOARD_VTREF_DEFAULT_PRESET        PROBEX_VOLTAGE_AUTO
 #define PROBER_BOARD_VTREF_PRESET_MASK           ((1U << PROBEX_VOLTAGE_3V3) | (1U << PROBEX_VOLTAGE_1V8) | \

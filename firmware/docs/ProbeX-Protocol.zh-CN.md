@@ -854,7 +854,7 @@ ProbeX Lite／HSLink Pro FGPIO 在已连接的 Arm JTAG 上也支持 `0x0F`。�
 - **分阶段读写约束**：须在会话打开且 CS# 释放时调用；命令固定单线，地址可用 1 线或与数据同线宽，模式字节计入 `addr_len`（读 `1–4 B`，写允许 `0 B` 且 `addr_lanes=1`）；`dummy_clocks` 须为 `8 / data_lanes` 的整数倍（最多 4 单元）；写数据上限 `min(max_tx, wire_payload_limit - 7 - addr_len)`。
 - **片选时序与引脚仲裁**：GPIO 片选提供至少 2 个实际 SCLK 周期的建立与保持时间；实例 `0` 与调试接口共享引脚，须互斥使用。GPIO 与 SPI 有序联用见 [ProbeX-GPIO-Protocol.md](ProbeX-GPIO-Protocol.md#gpio-与-spi-有序执行扩展)。
 
-**HSLink Pro v1.2.1** 默认将 SPI2 映射为逻辑实例 0。TCK/PB11 接 SCLK，TDI/PB13 接 MOSI，TDO/PB12 接 MISO，TMS/PA29 接低有效 CS。打开前须匹配 VTref。`GET_CAPS` 前四字节为 `01 0f 37 00`，地址和数据线宽掩码均为 `01`，不支持 `CONFIG_IO`。akaLink Lite 不提供此隧道。两者 USB 产品名同为 ProbeX Lite，主机应通过 `ENUM_TUNNELS` 判断是否支持 SPI。
+**HSLink Pro v1.2.1 / v1.3.1** 默认将 SPI2 映射为逻辑实例 0。TCK/PB11 接 SCLK，TDI/PB13 接 MOSI，TDO/PB12 接 MISO，TMS/PA29 接低有效 CS。打开前须匹配 VTref。`GET_CAPS` 前四字节为 `01 0f 37 00`，地址和数据线宽掩码均为 `01`，不支持 `CONFIG_IO`。akaLink Lite 不提供此隧道。两者 USB 产品名同为 ProbeX Lite，主机应通过 `ENUM_TUNNELS` 判断是否支持 SPI。
 
 ### 8.4 GPIO、模拟/PWM 与 CAN 通道索引
 
@@ -947,6 +947,6 @@ ProbeX OB 使用 FGPIO 时，四线 JTAG 最高支持 30 MHz，cJTAG 最高支�
 |---|---:|---|---|---|---|---|---|
 | **HPM5301EVK Lite** | `1` | `flash_xip` / `flash_uf2` | 全 6 种（30 / 24 / 10 MHz） | UART3 (`PB15/PB14`) | 固定 3.3 V，`flags=0`，`preset_mask=0x0001`（`3000–3600 mV`） | 不支持（`UNAVAILABLE`） | SPI `0x11`（实例 0；外部 QSPI 配置另含实例 1）、GPIO `0x12` |
 | **HPM5300EVK**（HPM5361 仿真） | `2` | `flash_xip` / `flash_uf2` | 全 6 种 | UART3 | 固定 3.3 V，`flags=0` | 不支持（`UNAVAILABLE`） | SPI `0x11`（实例 0）、GPIO `0x12` |
-| **ProbeX Lite（HSLink Pro v1.2.1）** | `3` | **必须 `flash_uf2`** | 全 6 种 + `nRESET`；硬件版本取 OTP 第 70 字高 24 位（全零按 `1.0.0`） | UART2 | 支持测量/掉压/多档/自动跟随，`preset_mask=0x0037`，默认 `5`（Auto） | 支持（熄/琥珀/绿/红，亮度 0–100%，PA02 默认 5%、PA07 默认 3%） | SPI `0x11`（默认构建，实例 0） |
+| **ProbeX Lite（HSLink Pro v1.2.1 / v1.3.1）** | `3` | **必须 `flash_uf2`** | 全 6 种 + `nRESET`；硬件版本取 OTP 第 70 字高 24 位（全零按 `1.0.0`） | UART2 | 支持测量/掉压/多档/自动跟随，`preset_mask=0x0037`，默认 `5`（Auto） | 支持（熄/琥珀/绿/红，亮度 0–100%，PA02 默认 5%、PA07 默认 3%） | SPI `0x11`（默认构建，实例 0） |
 | **ProbeX OB** | `4` | `flash_uf2` | RISC-V JTAG / cJTAG（不含 Arm 与 WCH） | UART2 | 依板载配置 | 依板载配置 | — |
 | **ProbeX Lite（akaLink Lite）** | `6` | `flash_uf2`（TinyUF2） / `flash_xip` | 全 6 种 + `nRESET` | UART2 与 TDI/TDO 共用 | SN74LVC1T45 跟随 VTref（1.7–5.0 V），支持测量与掉压检测 | 蓝灯和黄灯 | — |

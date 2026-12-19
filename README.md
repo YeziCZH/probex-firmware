@@ -43,7 +43,7 @@ The HPM53xx reference port ships images for five boards. For another MCU, start 
 
 | Board | Debug and peripherals | Wiring and updates |
 |---|---|---|
-| **HSLink Pro v1.2.1** | All six transports, nRESET, SPI, UART | VTref 1.7–5.0 V. Keep CherryUF2 |
+| **HSLink Pro v1.2.1 / v1.3.1** | All six transports, nRESET, SPI, UART | VTref 1.7–5.0 V. Keep CherryUF2 |
 | **HPM5301EVK Lite** | All six transports, SPI, GPIO, UART | Fixed 3.3 V, TinyUF2 or XIP |
 | **HPM5300EVK** | All six transports, SPI, GPIO, UART | Fixed 3.3 V, TinyUF2 or XIP |
 | **ProbeX OB** (`HPM5100EVKRevB`) | RISC-V JTAG / cJTAG, UART | Onboard probe, TinyUF2 |

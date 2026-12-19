@@ -6,9 +6,19 @@
 
 #include "hpm_otp_drv.h"
 
+static hslink_revision_t s_revision;
+
+void hslink_detect_hardware(void)
+{
+    s_revision = hslink_decode_revision(otp_read_from_shadow(70U));
+}
+
+const hslink_revision_t *hslink_revision(void)
+{
+    return &s_revision;
+}
+
 uint32_t hslink_hardware_version(void)
 {
-    /* OTP word 70 stores major, minor, patch and a reserved byte. */
-    const uint32_t version = otp_read_from_shadow(70U) >> 8U;
-    return version != 0U ? version : 0x010000U;
+    return s_revision.version;
 }

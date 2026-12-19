@@ -21,8 +21,6 @@
 #include "probex_usb.h"
 
 enum {
-    port_en = 4U,
-    power_en = 31U,
     srst_pin = 15U,
     vref_channel = 11U,
     io_channel = 1U,
@@ -35,6 +33,7 @@ enum {
     swd_park_ms = 10U,
 };
 
+static const hslink_revision_t *s_revision;
 static probex_board_voltage_status_t s_voltage;
 static probex_voltage_preset_t s_voltage_preset = PROBER_BOARD_VTREF_DEFAULT_PRESET;
 static const struct {
@@ -61,7 +60,6 @@ static bool s_adc_ready;
 static enum { voltage_idle, voltage_pending, voltage_discard } s_adc_state;
 static volatile bool s_debug;
 static volatile bool s_reset;
-static bool s_srst_active_low;
 static volatile bool s_cdc_open;
 static volatile bool s_port_enabled;
 static bool s_voltage_lost;
@@ -93,21 +91,52 @@ static void gpio_route(uint8_t port, uint8_t pin, gpiom_gpio_t controller)
     gpiom_enable_pin_visibility(HPM_GPIOM, port, pin, controller);
 }
 
-static void gpio_control_init(uint32_t pad, uint8_t pin)
+static void control_output_init(uint32_t pad, bool high)
 {
-    gpio_route(GPIO_DO_GPIOA, pin, gpiom_soc_gpio0);
-    gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, pin, 0U);
+    const uint8_t port = GPIO_GET_PORT_INDEX(pad);
+    const uint8_t pin = GPIO_GET_PIN_INDEX(pad);
+    gpio_route(port, pin, gpiom_soc_gpio0);
+    gpio_write_pin(HPM_GPIO0, port, pin, high);
     HPM_IOC->PAD[pad].FUNC_CTL = IOC_PAD_FUNC_CTL_ALT_SELECT_SET(0);
-    gpio_set_pin_output(HPM_GPIO0, GPIO_DO_GPIOA, pin);
+    gpio_set_pin_output(HPM_GPIO0, port, pin);
+}
+
+static void control_pins_init(void)
+{
+    /* PA31 is P_EN on older boards and PORT_EN on 1.3.x. */
+    control_output_init(IOC_PAD_PA31, false);
+    if (s_revision->power_en_py00) {
+        control_output_init(IOC_PAD_PY00, false); /* P_EN */
+        HPM_PIOC->PAD[IOC_PAD_PY00].FUNC_CTL = PIOC_PY00_FUNC_CTL_SOC_GPIO_Y_00;
+    }
+    control_output_init(IOC_PAD_PA04, false); /* PORT_EN or UART_EN# */
+    control_output_init(IOC_PAD_PA05, true);  /* RTS inactive */
+    control_output_init(IOC_PAD_PA06, true);  /* DTR inactive */
+}
+
+void __real_init_usb0_pins(void);
+
+void __wrap_init_usb0_pins(void)
+{
+    if (!s_revision->power_en_py00) {
+        __real_init_usb0_pins();
+        return;
+    }
+    /* The EVK mux would take PY00 (P_EN) for USB0_ID. Device mode
+     * needs only D+ and D- on HSLink Pro 1.3.x. */
+    HPM_IOC->PAD[IOC_PAD_PA24].FUNC_CTL = IOC_PAD_FUNC_CTL_ANALOG_MASK;
+    HPM_IOC->PAD[IOC_PAD_PA25].FUNC_CTL = IOC_PAD_FUNC_CTL_ANALOG_MASK;
 }
 
 static void set_port(bool enabled)
 {
+    if (s_revision->pwm_mv == NULL)
+        return;
     if (s_port_enabled == enabled)
         return;
     if (enabled)
         s_port_started = (uint32_t)mchtmr_get_count(HPM_MCHTMR);
-    gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, port_en, enabled);
+    gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, s_revision->port_en_pin, enabled);
     s_port_enabled = enabled;
 }
 
@@ -149,8 +178,7 @@ void hslink_swdio_drive(bool drive)
 
 static void setpoint(uint16_t mv)
 {
-    /* Pro v1.2.1 feedback network: TRANS_VCC = 4.997 V - PWM average. */
-    const uint32_t pwm_mv = mv < 4997U ? 4997U - mv : 0U;
+    const uint32_t pwm_mv = s_revision->pwm_mv(mv);
     uint32_t high_ticks = (s_pwm_period * pwm_mv + 1650U) / 3300U;
     /* Keep the compare edge before reload, even if rounding gives a full period. */
     if (high_ticks >= s_pwm_period)
@@ -161,17 +189,11 @@ static void setpoint(uint16_t mv)
 
 static inline bool srst_level(bool asserted)
 {
-    return asserted != s_srst_active_low;
+    return asserted != s_revision->srst_active_low;
 }
 
-void hslink_io_init(void)
+static void debug_pins_init(void)
 {
-    gpio_control_init(IOC_PAD_PA31, power_en);
-    gpio_control_init(IOC_PAD_PA04, port_en);
-    s_poll_ticks = clock_get_frequency(clock_mchtmr0) / 1000U;
-    /* v1.0 translates PB15 directly. v1.2.1 inverts it through a pull-down MOSFET. */
-    s_srst_active_low = (hslink_hardware_version() >> 8U) == 0x0100U;
-
     debug_route_init();
     debug_pinmux_init();
     for (unsigned i = 0U; i < ARRAY_SIZE(s_debug_pads); ++i) {
@@ -183,16 +205,10 @@ void hslink_io_init(void)
         else
             gpio_set_pin_output(HPM_FGPIO, pad->port, pad->pin);
     }
-    /* Auto-download outputs stay inactive. */
-    gpio_route(GPIO_DO_GPIOA, 5U, gpiom_soc_gpio0);
-    gpio_route(GPIO_DO_GPIOA, 6U, gpiom_soc_gpio0);
-    gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, 5U, 1U);
-    gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, 6U, 1U);
-    HPM_IOC->PAD[IOC_PAD_PA05].FUNC_CTL = IOC_PAD_FUNC_CTL_ALT_SELECT_SET(0);
-    HPM_IOC->PAD[IOC_PAD_PA06].FUNC_CTL = IOC_PAD_FUNC_CTL_ALT_SELECT_SET(0);
-    gpio_set_pin_output(HPM_GPIO0, GPIO_DO_GPIOA, 5U);
-    gpio_set_pin_output(HPM_GPIO0, GPIO_DO_GPIOA, 6U);
+}
 
+static void voltage_init(void)
+{
     clock_add_to_group(clock_gptmr0, 0U);
     s_pwm_period = clock_get_frequency(clock_gptmr0) / 100000U;
     if (s_pwm_period < 2U)
@@ -240,6 +256,16 @@ void hslink_io_init(void)
     s_adc_ready = s_poll_ticks != 0U &&
         adc16_set_seq_config(HPM_ADC0, &sequence) == status_success &&
         adc16_init_seq_dma(HPM_ADC0, &dma) == status_success;
+}
+
+void hslink_io_init(void)
+{
+    s_revision = hslink_revision();
+    s_poll_ticks = clock_get_frequency(clock_mchtmr0) / 1000U;
+    control_pins_init();
+    debug_pins_init();
+    if (s_revision->pwm_mv != NULL)
+        voltage_init();
 }
 
 static uint16_t adc_to_mv(uint16_t raw)
