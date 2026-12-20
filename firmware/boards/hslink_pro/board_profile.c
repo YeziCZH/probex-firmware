@@ -152,6 +152,7 @@ void probex_board_init(void)
     sysctl_config_cpu0_domain_clock(HPM_SYSCTL, clock_source_pll0_clk0, 2, 2);
     clock_update_core_clock();
     board_init_pmp();
+    hslink_detect_hardware();
     hslink_io_init();
 }
 

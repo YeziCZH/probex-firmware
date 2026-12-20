@@ -12,6 +12,7 @@
 #include "hpm_csr_drv.h"
 #include "hpm_gpio_drv.h"
 #include "scan_clocks.h"
+#include "revision.h"
 
 /** Change the SWDIO/TMS converter direction without overlapping local drivers.
  * @param[in] drive True to drive the target, false to sample it.
@@ -32,6 +33,8 @@ static inline __attribute__((always_inline)) void hslink_swdio_direction(bool dr
     }
 }
 
+void hslink_detect_hardware(void);
+const hslink_revision_t *hslink_revision(void);
 void hslink_io_init(void);
 bool hslink_io_poll(bool cdc_open);
 void hslink_mark_boot_success(void);
