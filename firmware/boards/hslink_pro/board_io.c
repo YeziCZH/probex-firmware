@@ -34,6 +34,7 @@ static const uint16_t voltage_retune_mv = 80U;
 static const unsigned voltage_stable_samples = 3U;
 static const unsigned voltage_loss_samples = 3U;
 static const unsigned voltage_error_samples = 100U;
+static const unsigned power_settle_samples = 5U;
 
 /* SWD parking after release */
 static const uint32_t swd_park_ms = 10U;
@@ -60,6 +61,7 @@ static volatile uint32_t s_port_started;
 static uint16_t s_setpoint_mv;
 static unsigned s_stable_samples;
 static unsigned s_unmatched_samples;
+static unsigned s_power_settle;
 static uint8_t s_loss_samples;
 static bool s_adc_ready;
 static enum { voltage_idle, voltage_pending, voltage_discard } s_adc_state;
@@ -67,6 +69,8 @@ static volatile bool s_debug;
 static volatile bool s_reset;
 static volatile bool s_cdc_open;
 static volatile bool s_port_enabled;
+static volatile bool s_power_enabled;
+static bool s_power_fault;
 static bool s_voltage_lost;
 ATTR_PLACE_AT_NONCACHEABLE_BSS_WITH_ALIGNMENT(ADC_SOC_DMA_ADDR_ALIGNMENT)
 static volatile uint32_t s_voltage_words[2];
@@ -131,6 +135,20 @@ void __wrap_init_usb0_pins(void)
      * needs only D+ and D- on HSLink Pro 1.3.x. */
     HPM_IOC->PAD[IOC_PAD_PA24].FUNC_CTL = IOC_PAD_FUNC_CTL_ANALOG_MASK;
     HPM_IOC->PAD[IOC_PAD_PA25].FUNC_CTL = IOC_PAD_FUNC_CTL_ANALOG_MASK;
+}
+
+static void set_power(bool enabled)
+{
+    if (s_revision->pwm_mv == NULL)
+        return;
+    if (enabled && !s_revision->tvcc_out_adc)
+        return;
+    if (s_power_enabled == enabled)
+        return;
+    const uint16_t pad = s_revision->power_en_pin;
+    if (pad != HSLINK_PIN_NONE)
+        gpio_write_pin(HPM_GPIO0, GPIO_GET_PORT_INDEX(pad), GPIO_GET_PIN_INDEX(pad), enabled);
+    s_power_enabled = enabled;
 }
 
 static void set_port(bool enabled)
@@ -247,7 +265,7 @@ static void voltage_init(void)
         return;
     adc16_channel_config_t channel;
     adc16_get_channel_default_config(&channel);
-    channel.sample_cycle = 20U;
+    channel.sample_cycle = 500U; /* 100k/100k divider (~50k source Z) needs a long S&H window. */
     channel.ch = vref_channel;
     adc16_init_channel(HPM_ADC0, &channel);
     channel.ch = io_channel;
@@ -313,6 +331,27 @@ static __attribute__((noinline)) void commit_voltage_sample(bool automatic, bool
     s_voltage.io_mv = io;
     s_voltage.valid = samples && voltage_in_range(effective_preset, vref);
     const bool retune = automatic && s_voltage.valid && difference(reference, s_setpoint_mv) >= voltage_retune_mv;
+    if (s_revision->tvcc_out_adc) {
+        if (retune) {
+            set_power(false);
+            s_power_settle = power_settle_samples;
+        } else if (probex_usb_protocol_reset_pending() || s_power_fault) {
+            set_power(false);
+        } else if (automatic) {
+            if (!s_voltage.valid) {
+                set_power(false);
+                s_power_settle = 0U;
+            } else if (s_power_settle > 0U) {
+                --s_power_settle;
+            } else {
+                set_power(true);
+            }
+        } else if (s_power_settle > 0U) {
+            --s_power_settle;
+        } else {
+            set_power(true);
+        }
+    }
     const bool io_matches = effective_preset == PROBEX_VOLTAGE_AUTO
         ? difference(vref, io) <= voltage_match_mv : voltage_in_range(effective_preset, io);
     if (!s_voltage.valid || retune || !io_matches) {
@@ -335,6 +374,8 @@ static __attribute__((noinline)) void commit_voltage_sample(bool automatic, bool
                 s_loss_samples = 0U;
                 if (s_port_enabled) {
                     s_voltage_lost = true;
+                    if (!automatic)
+                        s_power_fault = true;
                     hslink_io_emergency_disable();
                 }
             }
@@ -469,7 +510,7 @@ probex_status_t probex_board_set_voltage_preset(probex_voltage_preset_t preset, 
         return PROBER_STATUS_UNAVAILABLE;
 
     *reconnect = false;
-    if (preset == s_voltage_preset)
+    if (preset == s_voltage_preset && !s_power_fault)
         return PROBER_STATUS_OK;
 
     const uint32_t irq = probex_pal_usb_irq_lock();
@@ -483,6 +524,8 @@ probex_status_t probex_board_set_voltage_preset(probex_voltage_preset_t preset, 
     s_stable_samples = 0U;
     s_unmatched_samples = 0U;
     s_loss_samples = 0U;
+    s_power_fault = false;
+    s_power_settle = s_revision->tvcc_out_adc ? power_settle_samples : 0U;
     if (s_adc_state == voltage_pending)
         s_adc_state = voltage_discard;
     s_last_sample = (uint32_t)mchtmr_get_count(HPM_MCHTMR);
@@ -544,6 +587,7 @@ void hslink_io_emergency_disable(void)
 {
     s_debug = false;
     set_port(false);
+    set_power(false);
     s_reset = false;
     gpio_write_pin(HPM_FGPIO, GPIO_DO_GPIOB, HSLINK_SRST_PIN, srst_level(false));
     hslink_debug_release();

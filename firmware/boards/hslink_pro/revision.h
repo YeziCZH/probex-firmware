@@ -22,6 +22,7 @@ typedef struct {
     uint16_t uart_rts_pin;
     bool rgb_bitbang;
     bool srst_active_low;
+    bool tvcc_out_adc; /* ADC_TVCC reads TVCC_OUT after the P_EN switch (v1.3.1). */
 } hslink_revision_t;
 
 static inline uint32_t hslink_clamp_pwm_mv(int32_t mv)
@@ -74,6 +75,7 @@ static inline hslink_revision_t hslink_decode_revision(uint32_t otp)
         rev.power_en_pin = IOC_PAD_PY00;
         rev.port_en_pin = IOC_PAD_PA31;
         rev.uart_en_pin = IOC_PAD_PA04;
+        rev.tvcc_out_adc = true;
         /* Keep PORT_EN and P_EN low on unverified 1.3.x revisions. */
         rev.pwm_mv = version == 0x010301U ? hslink_v131_pwm_mv : NULL;
     }
