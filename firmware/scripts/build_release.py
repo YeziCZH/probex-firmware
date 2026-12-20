@@ -12,7 +12,7 @@ import zipfile
 
 FIRMWARE = Path(__file__).resolve().parents[1]
 EVKS = ("hpm5300evk", "hpm5301evklite")
-UF2 = ("hslink_pro_v121", "probex_ob", "akalink_lite")
+UF2 = ("hslink_pro", "probex_ob", "akalink_lite")
 DEFAULTS = (*UF2, *EVKS, *(f"{t}-uf2" for t in EVKS))
 BOOT_FOR = {
     "probex_ob": "boot-probex_ob",

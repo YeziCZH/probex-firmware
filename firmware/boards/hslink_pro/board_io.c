@@ -20,18 +20,23 @@
 #include "probex_pal.h"
 #include "probex_usb.h"
 
-enum {
-    srst_pin = 15U,
-    vref_channel = 11U,
-    io_channel = 1U,
-    pwm_channel = 2U,
-    voltage_match_mv = 120U,
-    voltage_retune_mv = 80U,
-    voltage_stable_samples = 3U,
-    voltage_loss_samples = 3U,
-    voltage_error_samples = 100U, /* About 100 ms at the 1 ms sample interval. */
-    swd_park_ms = 10U,
-};
+/* ADC0 inputs */
+static const uint8_t vref_channel = 11U; /* PB08 */
+static const uint8_t io_channel = 1U;    /* PB09 */
+
+/* GPTMR0 output */
+static const uint8_t pwm_channel = 2U; /* PA10 */
+static const uint32_t pwm_frequency_hz = 100000U;
+
+/* Voltage tracking, sampled every millisecond */
+static const uint16_t voltage_match_mv = 120U;
+static const uint16_t voltage_retune_mv = 80U;
+static const unsigned voltage_stable_samples = 3U;
+static const unsigned voltage_loss_samples = 3U;
+static const unsigned voltage_error_samples = 100U;
+
+/* SWD parking after release */
+static const uint32_t swd_park_ms = 10U;
 
 static const hslink_revision_t *s_revision;
 static probex_board_voltage_status_t s_voltage;
@@ -81,7 +86,7 @@ static const debug_pad_t s_debug_pads[] = {
     {PROBER_JTAG_TDI_PAD, PROBER_JTAG_TDI_PORT, PROBER_JTAG_TDI_PIN, 1U},
     {PROBER_JTAG_TDO_PAD, PROBER_JTAG_TDO_PORT, PROBER_JTAG_TDO_PIN, 0U},
     {PROBER_JTAG_TRST_PAD, PROBER_JTAG_TRST_PORT, PROBER_JTAG_TRST_PIN, 1U},
-    {IOC_PAD_PB15, GPIO_DO_GPIOB, srst_pin, 0U},
+    {HSLINK_SRST_PAD, GPIO_DO_GPIOB, HSLINK_SRST_PIN, 0U},
     {IOC_PAD_PA30, GPIO_DO_GPIOA, HSLINK_SWDIO_DIR_PIN, 0U},
 };
 
@@ -93,6 +98,8 @@ static void gpio_route(uint8_t port, uint8_t pin, gpiom_gpio_t controller)
 
 static void control_output_init(uint32_t pad, bool high)
 {
+    if (pad == HSLINK_PIN_NONE)
+        return;
     const uint8_t port = GPIO_GET_PORT_INDEX(pad);
     const uint8_t pin = GPIO_GET_PIN_INDEX(pad);
     gpio_route(port, pin, gpiom_soc_gpio0);
@@ -103,22 +110,20 @@ static void control_output_init(uint32_t pad, bool high)
 
 static void control_pins_init(void)
 {
-    /* PA31 is P_EN on older boards and PORT_EN on 1.3.x. */
-    control_output_init(IOC_PAD_PA31, false);
-    if (s_revision->power_en_py00) {
-        control_output_init(IOC_PAD_PY00, false); /* P_EN */
+    control_output_init(s_revision->power_en_pin, false);
+    if (s_revision->power_en_pin == IOC_PAD_PY00)
         HPM_PIOC->PAD[IOC_PAD_PY00].FUNC_CTL = PIOC_PY00_FUNC_CTL_SOC_GPIO_Y_00;
-    }
-    control_output_init(IOC_PAD_PA04, false); /* PORT_EN or UART_EN# */
-    control_output_init(IOC_PAD_PA05, true);  /* RTS inactive */
-    control_output_init(IOC_PAD_PA06, true);  /* DTR inactive */
+    control_output_init(s_revision->port_en_pin, false);
+    control_output_init(s_revision->uart_en_pin, false); /* UART_EN# */
+    control_output_init(s_revision->uart_rts_pin, true);
+    control_output_init(IOC_PAD_PA06, true); /* DTR inactive */
 }
 
 void __real_init_usb0_pins(void);
 
 void __wrap_init_usb0_pins(void)
 {
-    if (!s_revision->power_en_py00) {
+    if (s_revision->power_en_pin != IOC_PAD_PY00) {
         __real_init_usb0_pins();
         return;
     }
@@ -136,7 +141,10 @@ static void set_port(bool enabled)
         return;
     if (enabled)
         s_port_started = (uint32_t)mchtmr_get_count(HPM_MCHTMR);
-    gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, s_revision->port_en_pin, enabled);
+    /* v1.0 still observes voltage qualification and the settle delay. */
+    const uint16_t pad = s_revision->port_en_pin;
+    if (pad != HSLINK_PIN_NONE)
+        gpio_write_pin(HPM_GPIO0, GPIO_GET_PORT_INDEX(pad), GPIO_GET_PIN_INDEX(pad), enabled);
     s_port_enabled = enabled;
 }
 
@@ -179,7 +187,8 @@ void hslink_swdio_drive(bool drive)
 static void setpoint(uint16_t mv)
 {
     const uint32_t pwm_mv = s_revision->pwm_mv(mv);
-    uint32_t high_ticks = (s_pwm_period * pwm_mv + 1650U) / 3300U;
+    const uint32_t full_scale = HSLINK_PWM_FULL_SCALE_MV;
+    uint32_t high_ticks = (s_pwm_period * pwm_mv + full_scale / 2U) / full_scale;
     /* Keep the compare edge before reload, even if rounding gives a full period. */
     if (high_ticks >= s_pwm_period)
         high_ticks = s_pwm_period - 1U;
@@ -198,7 +207,7 @@ static void debug_pins_init(void)
     debug_pinmux_init();
     for (unsigned i = 0U; i < ARRAY_SIZE(s_debug_pads); ++i) {
         const debug_pad_t *pad = &s_debug_pads[i];
-        const uint8_t level = pad->pad == IOC_PAD_PB15 ? srst_level(false) : pad->level;
+        const uint8_t level = pad->pad == HSLINK_SRST_PAD ? srst_level(false) : pad->level;
         gpio_write_pin(HPM_FGPIO, pad->port, pad->pin, level);
         if (pad->pad == PROBER_JTAG_TDO_PAD || pad->pad == PROBER_JTAG_TMS_PAD)
             gpio_set_pin_input(HPM_FGPIO, pad->port, pad->pin);
@@ -210,7 +219,7 @@ static void debug_pins_init(void)
 static void voltage_init(void)
 {
     clock_add_to_group(clock_gptmr0, 0U);
-    s_pwm_period = clock_get_frequency(clock_gptmr0) / 100000U;
+    s_pwm_period = clock_get_frequency(clock_gptmr0) / pwm_frequency_hz;
     if (s_pwm_period < 2U)
         return;
     gptmr_channel_config_t pwm;
@@ -536,7 +545,7 @@ void hslink_io_emergency_disable(void)
     s_debug = false;
     set_port(false);
     s_reset = false;
-    gpio_write_pin(HPM_FGPIO, GPIO_DO_GPIOB, srst_pin, srst_level(false));
+    gpio_write_pin(HPM_FGPIO, GPIO_DO_GPIOB, HSLINK_SRST_PIN, srst_level(false));
     hslink_debug_release();
 }
 
@@ -546,7 +555,7 @@ bool hslink_target_reset(uint8_t operation, bool *asserted)
         return false;
     if (operation != 0U) {
         s_reset = operation == 1U;
-        gpio_write_pin(HPM_FGPIO, GPIO_DO_GPIOB, srst_pin, srst_level(s_reset));
+        gpio_write_pin(HPM_FGPIO, GPIO_DO_GPIOB, HSLINK_SRST_PIN, srst_level(s_reset));
         set_port(s_voltage.matched && !probex_usb_protocol_reset_pending() &&
                  (s_debug || s_reset || s_cdc_open || s_swd_parked));
     }

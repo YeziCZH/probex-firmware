@@ -56,7 +56,7 @@ set(CONFIG_CHERRYUSB_DEVICE 1)
 set(CONFIG_USB_DEVICE 1)
 set(CONFIG_USB_DEVICE_CDC_ACM 1)
 
-set(PROBEX_BOARD "" CACHE STRING "Target ProbeX board profile: hpm5301evklite, hpm5300evk, hslink_pro_v121, probex_ob, or akalink_lite")
+set(PROBEX_BOARD "" CACHE STRING "Target ProbeX board profile: hpm5301evklite, hpm5300evk, hslink_pro, probex_ob, or akalink_lite")
 if(NOT PROBEX_BOARD)
     if(BOARD STREQUAL "hpm5300evk")
         set(PROBEX_BOARD "hpm5300evk")
@@ -65,8 +65,8 @@ if(NOT PROBEX_BOARD)
     endif()
 endif()
 
-if(NOT PROBEX_BOARD MATCHES "^(hpm5301evklite|hpm5300evk|hslink_pro_v121|probex_ob|akalink_lite)$")
-    message(FATAL_ERROR "Unsupported PROBEX_BOARD=${PROBEX_BOARD}; expected hpm5301evklite, hpm5300evk, hslink_pro_v121, probex_ob, or akalink_lite")
+if(NOT PROBEX_BOARD MATCHES "^(hpm5301evklite|hpm5300evk|hslink_pro|probex_ob|akalink_lite)$")
+    message(FATAL_ERROR "Unsupported PROBEX_BOARD=${PROBEX_BOARD}; expected hpm5301evklite, hpm5300evk, hslink_pro, probex_ob, or akalink_lite")
 endif()
 
 option(PROBEX_EVK_EXTERNAL_QSPI "Use the HPM5301EVK Lite J3 wiring for a second SPI instance" OFF)
@@ -89,14 +89,14 @@ else()
 endif()
 
 if(NOT HPM_BUILD_TYPE)
-    if(PROBEX_BOARD MATCHES "^(hslink_pro_v121|probex_ob|akalink_lite)$")
+    if(PROBEX_BOARD MATCHES "^(hslink_pro|probex_ob|akalink_lite)$")
         set(HPM_BUILD_TYPE "flash_uf2")
     else()
         set(HPM_BUILD_TYPE "flash_xip")
     endif()
 endif()
-if(PROBEX_BOARD STREQUAL "hslink_pro_v121" AND NOT HPM_BUILD_TYPE STREQUAL "flash_uf2")
-    message(FATAL_ERROR "hslink_pro_v121 requires HPM_BUILD_TYPE=flash_uf2 to preserve CherryUF2")
+if(PROBEX_BOARD STREQUAL "hslink_pro" AND NOT HPM_BUILD_TYPE STREQUAL "flash_uf2")
+    message(FATAL_ERROR "hslink_pro requires HPM_BUILD_TYPE=flash_uf2 to preserve CherryUF2")
 endif()
 if(NOT HPM_BUILD_TYPE MATCHES "^flash_(xip|uf2)$")
     message(FATAL_ERROR "ProbeX supports HPM_BUILD_TYPE=flash_xip or flash_uf2")
@@ -194,8 +194,8 @@ if(lite_revision_length GREATER 64 OR NOT lite_revision MATCHES "^(unknown|[0-9a
 endif()
 string(TIMESTAMP lite_build_utc "%Y-%m-%dT%H:%M:%SZ" UTC)
 
-if(PROBEX_BOARD STREQUAL "hslink_pro_v121")
-    set(lite_profile "hslink-pro-v1.2.1")
+if(PROBEX_BOARD STREQUAL "hslink_pro")
+    set(lite_profile "hslink-pro")
     set(lite_profile_id 3)
 elseif(PROBEX_BOARD STREQUAL "probex_ob")
     set(lite_profile "probex-ob")
@@ -324,7 +324,7 @@ if(PROBEX_SCHED_AUDIT)
     target_compile_definitions(app PRIVATE PROBEX_SCHED_AUDIT=1)
 endif()
 if(PROBEX_CDC_COPY_AUDIT)
-    if(NOT PROBEX_SCHED_AUDIT OR NOT PROBEX_BOARD STREQUAL "hslink_pro_v121")
+    if(NOT PROBEX_SCHED_AUDIT OR NOT PROBEX_BOARD STREQUAL "hslink_pro")
         message(FATAL_ERROR "CDC copy audit requires HSLink Pro and PROBEX_SCHED_AUDIT")
     endif()
     target_compile_definitions(app PRIVATE PROBEX_CDC_COPY_AUDIT=1)
@@ -345,14 +345,14 @@ if(NOT PROBEX_BOARD STREQUAL "probex_ob")
     sdk_app_src(src/protocol/tunnel_arm_native.c)
 endif()
 
-if(NOT PROBEX_BOARD STREQUAL "hslink_pro_v121")
+if(NOT PROBEX_BOARD STREQUAL "hslink_pro")
     sdk_app_src(boards/common/tinyuf2_board_boot.c)
     if(HPM_BUILD_TYPE STREQUAL "flash_uf2")
         target_compile_definitions(app PRIVATE PROBEX_TINYUF2_HANDOFF)
     endif()
 endif()
 
-if(PROBEX_BOARD STREQUAL "hslink_pro_v121" OR PROBEX_BOARD STREQUAL "akalink_lite")
+if(PROBEX_BOARD STREQUAL "hslink_pro" OR PROBEX_BOARD STREQUAL "akalink_lite")
     if(PROBEX_BOARD STREQUAL "akalink_lite")
         sdk_compile_definitions(-DPROBEX_AKALINK_LITE=1 -DPROBEX_CDC_SHARED_TDI_TDO=1 -DPROBEX_USE_SCAN_OVERLAY=1)
         sdk_ld_options(-Wl,--emit-relocs)
@@ -360,7 +360,7 @@ if(PROBEX_BOARD STREQUAL "hslink_pro_v121" OR PROBEX_BOARD STREQUAL "akalink_lit
     else()
         sdk_compile_definitions(-DPROBEX_USE_SCAN_OVERLAY=0)
         sdk_ld_options("-Wl,--wrap=init_usb0_pins")
-        sdk_app_src(boards/hslink_pro_v121/hardware_version.c boards/hslink_pro_v121/status_led.c)
+        sdk_app_src(boards/hslink_pro/hardware_version.c boards/hslink_pro/status_led.c)
         target_compile_definitions(app PRIVATE PROBEX_ENABLE_SPI0_DMA=1
             PROBEX_HSLINK_EXTERNAL_SPI2=1 PROBEX_SPI_NO_CONFIG_IO=1)
         sdk_app_src(boards/common/spi0_dma.c src/protocol/tunnel_spi.c)
@@ -409,11 +409,11 @@ if(PROBEX_BOARD STREQUAL "hslink_pro_v121" OR PROBEX_BOARD STREQUAL "akalink_lit
         boards/common/fgpio/fgpio_wch_rvswd.c
         boards/${PROBEX_BOARD}/board_profile.c
         boards/${PROBEX_BOARD}/board_io.c
-        boards/hslink_pro_v121/scan_hal.c
-        boards/hslink_pro_v121/scan.c
-        boards/hslink_pro_v121/scan_d25.S
-        boards/hslink_pro_v121/cjtag.c
-        boards/hslink_pro_v121/wch_io.c
+        boards/hslink_pro/scan_hal.c
+        boards/hslink_pro/scan.c
+        boards/hslink_pro/scan_d25.S
+        boards/hslink_pro/cjtag.c
+        boards/hslink_pro/wch_io.c
         src/jtag/cjtag_gpio.c
     )
 elseif(PROBEX_BOARD STREQUAL "probex_ob")

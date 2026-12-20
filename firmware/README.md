@@ -41,7 +41,7 @@ This guide covers wiring, features and installation for the HPM53xx reference po
 
 | Scenario | Recommended Hardware | What You Get |
 |---|---|---|
-| **Multi-MCU Engineering Bench** | **HSLink Pro v1.2.1** (1.7–5.0 V auto-level) or **HPM5301EVK Lite** (3.3 V) | Debug Arm Cortex-M, HPM/GD32 RISC-V, and WCH CH32 targets with one probe, while viewing target UART logs over the same USB cable. |
+| **Multi-MCU Engineering Bench** | **HSLink Pro** (1.7–5.0 V auto-level) or **HPM5301EVK Lite** (3.3 V) | Debug Arm Cortex-M, HPM/GD32 RISC-V, and WCH CH32 targets with one probe, while viewing target UART logs over the same USB cable. |
 | **Non-Intrusive Runtime Observation** | Arm SWD/JTAG or RISC-V JTAG/cJTAG | Stream **SEGGER RTT** at `1.5–2.0 MB/s` and sample up to 16 memory variables at up to `381 kS/s` without halting the CPU. |
 | **FPGA & External Flash Programming** | **HPM5301EVK Lite** / **HPM5300EVK** (Raw JTAG + SPI `0x11`) | Load FPGA bitstreams via `openFPGALoader -c probex` (`3.48 MB/s`), or program SPI NOR and passive-serial FPGAs directly over phased DMA SPI + `CDONE`/reset pins. |
 | **Production Test & Hardware Fixtures** | EVK boards with SPI `0x11` + GPIO `0x12` | Control reset/D-C/strap pins, capture signal edges, and execute ordered GPIO + SPI sequences over the same USB session. |
@@ -83,7 +83,7 @@ For USB timing diagnostics, build with `-DPROBEX_USB_STOP_TRACE=ON` (off by defa
 
 | Hardware | Debug Transports | Electrical & Peripherals | Firmware Format |
 |---|---|---|---|
-| **HSLink Pro v1.2.1 / v1.3.1** | All 6 (Arm SWD/JTAG, RISC-V JTAG/cJTAG, WCH SDI/RVSWD) + `nRESET` + SPI2 | External VTref sensing (`1.7–5.0 V`), `1.8/2.5/3.3/5.0 V` & `Auto` level presets, RGB status LED, UART2 CDC. | **`.uf2` (CherryUF2, required)** |
+| **HSLink Pro v1.0 / v1.2.1 / v1.3.1** | All 6 (Arm SWD/JTAG, RISC-V JTAG/cJTAG, WCH SDI/RVSWD) + `nRESET` + SPI2 | External VTref sensing (`1.7–5.0 V`), `1.8/2.5/3.3/5.0 V` & `Auto` level presets, RGB status LED, UART2 CDC. | **`.uf2` (CherryUF2, required)** |
 | **HPM5301EVK Lite** | All 6 | Fixed 3.3 V I/O (`3.0–3.6 V`, no VTref sense), UART3 CDC, **SPI `0x11`** (inst 0; optional ext QSPI inst 1), **GPIO `0x12`**. | `.uf2` (TinyUF2) / `flash_xip` |
 | **HPM5300EVK** | All 6 | Fixed 3.3 V EVK rail, UART3 CDC, **SPI `0x11`** (inst 0), **GPIO `0x12`**. | `.uf2` (TinyUF2) / `flash_xip` |
 | **ProbeX OB** (`HPM5100EVKRevB`) | RISC-V JTAG & cJTAG (OScan1) | Onboard RISC-V debugger with UART2 CDC (Arm & WCH disabled). | `.uf2` (TinyUF2) |
@@ -93,9 +93,11 @@ HPM53xx release builds use FGPIO scans. [The release packager](scripts/package_r
 
 **HPM5300EVK and HPM5301EVK Lite** share the FGPIO sampler for four-wire RISC-V JTAG. For a single 4-byte region, short, multi-frame and open-ended captures can use GPTMR1 when the clock and period permit. Both boards default to four buffers. To emulate Lite on the HPM5300EVK's HPM5361, set both `PROBEX_BOARD` and `BOARD` to `hpm5300evk` to preserve its clock setup and board identity.
 
-**ProbeX Lite** is the product family. HSLink Pro (`hslink_pro_v121`, profile 3) and akaLink Lite (`akalink_lite`, profile 6) share this USB product name. Use the board profile to select firmware and check `ENUM_TUNNELS` for peripheral support.
+**ProbeX Lite** is the product family. HSLink Pro (`hslink_pro`, profile 3) and akaLink Lite (`akalink_lite`, profile 6) share this USB product name. Use the board profile to select firmware and check `ENUM_TUNNELS` for peripheral support.
 
-HSLink Pro v1.2.1 and v1.3.1 share the `hslink_pro_v121` UF2. Firmware reads the upper 24 bits of eFuse (OTP word 70). HSLink Pro v1.3.1 requires `0x010301`. Other 1.3.x revisions keep the target port disabled. A blank version selects the v1.0 configuration.
+HSLink Pro v1.0, v1.2.1 and v1.3.1 share the `hslink_pro` UF2. Firmware reads the upper 24 bits of eFuse (OTP word 70). HSLink Pro v1.3.1 requires `0x010301`. Other 1.3.x revisions keep the target port disabled. A blank version selects the v1.0 configuration.
+
+On v1.0, R13 connects the level translators directly to `TRANS_VCC`. There is no separate `PORT_EN`. Firmware still checks VTref against the translator voltage. Closing the port stops communication but cannot electrically isolate the target pins. Target power on PA31 stays off.
 
 After cJTAG, the first four-wire JTAG configuration that requests a TAP reset also clocks TMS high for 23 cycles and low for one cycle before discovery. This returns the target from OScan1 to four-wire operation without toggling nRESET. Releasing the pins or reopening the USB session preserves the pending synchronization.
 
@@ -143,7 +145,7 @@ ProbeX OB and Lite share the RV32 native debug commands and continuous JTAG/cJTA
 
 ### Wiring & Safety Notes
 
-- **HSLink Pro v1.2.1**: Always update via `.uf2` on `HPMBOOT` to preserve the onboard CherryUF2 bootloader. For WCH targets, wire `SWIO` to `J1.7` (a ~`1 kΩ` pull-up is recommended for SDI), `SWCLK` to `J1.9` (for RVSWD), plus `VTref` and `GND`. The 22 kΩ PA29 pull-up is on the MCU side of the translator. If the target already has a weak pull-up, the probe can detect a slow rising edge and briefly drive high during transmission. The tested CH32X315 connected without an added resistor. Target replies still require a target-side pull-up. This feature cannot support a floating line. On CH32X315 and CH32V407, all seven SDI rates (100 kHz to 9 MHz) and eight RVSWD rates (100 kHz to 20 MHz) passed attach, halt, step and resume tests.
+- **HSLink Pro**: Always update via `.uf2` on `HPMBOOT` to preserve the onboard CherryUF2 bootloader. For WCH targets, wire `SWIO` to `J1.7` (a ~`1 kΩ` pull-up is recommended for SDI), `SWCLK` to `J1.9` (for RVSWD), plus `VTref` and `GND`. The 22 kΩ PA29 pull-up is on the MCU side of the translator. If the target already has a weak pull-up, the probe can detect a slow rising edge and briefly drive high during transmission. The tested CH32X315 connected without an added resistor. Target replies still require a target-side pull-up. This feature cannot support a floating line. On CH32X315 and CH32V407, all seven SDI rates (100 kHz to 9 MHz) and eight RVSWD rates (100 kHz to 20 MHz) passed attach, halt, step and resume tests.
 - WCH SDI and RVSWD use the chip ID to enable SRAM batching across all 64 KiB on CH32X315 and 200 KiB on CH32V407VET6. Unknown IDs and addresses outside SRAM retain the requested access width.
 - WCH SDI and RVSWD support native RV32 trigger transactions, RAM software breakpoints, stepping past an owned execution breakpoint and stop capture. Query `Control 0x2A` and `RISC-V 0x01` for firmware capabilities. The target core determines slot counts and watchpoint support.
 - HSLink Pro v1.2.1 drives SWCLK push-pull in RVSWD mode. At 20 MHz with balanced or narrow replies, SRAM streams sample SWIO during turnaround and retain the full hold if it stays low. Reads and writes check every frame ACK and read ABSTRACTCS at least every 32 bytes and at the end. Read data is released only after the group passes. On a halted CH32X315, the Release UF2 build measured median throughput of 558.1 kB/s read and 571.3 kB/s write over 30 runs of eight 16 KiB transfers per direction. With the same workload and narrow reply sampling, CH32V407 measured 555.0 kB/s read and 618.9 kB/s write.
@@ -163,7 +165,7 @@ Run from `firmware/` with Python 3.9+, Bash, CMake, Ninja and the HPM SDK depend
 python3 scripts/build_release.py
 python3 scripts/build_release.py --list
 python3 scripts/build_release.py --images-only -o dist/images.zip
-python3 scripts/build_release.py hslink_pro_v121 probex_ob -j 4 -o dist/probes.zip
+python3 scripts/build_release.py hslink_pro probex_ob -j 4 -o dist/probes.zip
 ```
 
 The default build produces 7 Release applications and 4 TinyUF2 bootloaders. HSLink Pro, OB and akaLink Lite use UF2. Both HPM53xx EVKs get UF2 and XIP images. Each target uses a fresh temporary directory. A successful run replaces `dist/probex-firmware.zip` unless you specify `-o`. The ZIP contains applications in `images/`, full application archives in `packages/` and `SHA256SUMS`.

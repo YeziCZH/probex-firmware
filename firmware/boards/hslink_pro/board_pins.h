@@ -2,8 +2,8 @@
  * Copyright (c) 2026, ProbeX Contributors
  * SPDX-License-Identifier: BSD-3-Clause
  */
-#ifndef PROBER_BOARD_HSLINK_PRO_V121_PINS_H
-#define PROBER_BOARD_HSLINK_PRO_V121_PINS_H
+#ifndef PROBER_BOARD_HSLINK_PRO_PINS_H
+#define PROBER_BOARD_HSLINK_PRO_PINS_H
 
 #include "scan_clocks.h"
 
@@ -61,6 +61,9 @@
 #define PROBER_JTAG_GPIO_CTRL                    HPM_FGPIO
 #define PROBER_JTAG_GPIO_CTRL_NAME               "FGPIO/core0_fast"
 #define PROBER_JTAG_GPIOM_CONTROLLER             gpiom_core0_fast
+
+#define HSLINK_SRST_PAD                          IOC_PAD_PB15
+#define HSLINK_SRST_PIN                          GPIO_GET_PIN_INDEX(HSLINK_SRST_PAD)
 
 #define PROBER_JTAG_TDO_PAD                      IOC_PAD_PB12
 #define PROBER_JTAG_TDO_PAD_NAME                 "PB12"

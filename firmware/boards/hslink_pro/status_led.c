@@ -12,12 +12,11 @@
 #include "probex_pal_port.h"
 #include "probex_protocol.h"
 
-enum {
-    rgb_spi_pin = 7U,
-    rgb_gpio_pin = 2U,
-    rgb_spi_hz = 8000000U,
-    rgb_frame_bytes = 32U,
-};
+/* PA02 bit-bang and PA07 SPI0 MOSI */
+#define RGB_GPIO_PIN GPIO_GET_PIN_INDEX(IOC_PAD_PA02)
+#define RGB_SPI_PIN GPIO_GET_PIN_INDEX(IOC_PAD_PA07)
+#define RGB_FRAME_BYTES 32U
+static const uint32_t rgb_spi_hz = 8000000U;
 
 static uint32_t s_grb_colors[PROBEX_STATUS_LED_ERROR + 1U];
 static uint32_t s_rgb_color = UINT32_MAX;
@@ -57,9 +56,9 @@ static PROBER_DEBUG_RAMFUNC __attribute__((noinline)) void rgb_send_gpio(uint32_
     for (uint32_t mask = 1U << 23U; mask != 0U; mask >>= 1U) {
         const uint32_t high = (grb & mask) != 0U ? s_rgb_one_high : s_rgb_zero_high;
         rgb_wait_until(edge);
-        gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, rgb_gpio_pin, 1U);
+        gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, RGB_GPIO_PIN, 1U);
         rgb_wait_until(edge + high);
-        gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, rgb_gpio_pin, 0U);
+        gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, RGB_GPIO_PIN, 0U);
         edge += s_rgb_bit_cycles;
     }
     probex_pal_irq_unlock(irq);
@@ -75,19 +74,19 @@ bool probex_board_status_led_init(void)
         s_rgb_zero_high = cpu_mhz * 340U / 1000U;
         s_rgb_one_high = cpu_mhz * 870U / 1000U;
         s_rgb_bit_cycles = cpu_mhz * 1250U / 1000U;
-        gpiom_set_pin_controller(HPM_GPIOM, GPIO_DO_GPIOA, rgb_gpio_pin, gpiom_soc_gpio0);
-        gpiom_enable_pin_visibility(HPM_GPIOM, GPIO_DO_GPIOA, rgb_gpio_pin, gpiom_soc_gpio0);
-        gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, rgb_gpio_pin, 0U);
+        gpiom_set_pin_controller(HPM_GPIOM, GPIO_DO_GPIOA, RGB_GPIO_PIN, gpiom_soc_gpio0);
+        gpiom_enable_pin_visibility(HPM_GPIOM, GPIO_DO_GPIOA, RGB_GPIO_PIN, gpiom_soc_gpio0);
+        gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, RGB_GPIO_PIN, 0U);
         HPM_IOC->PAD[IOC_PAD_PA02].FUNC_CTL = IOC_PA02_FUNC_CTL_GPIO_A_02;
-        gpio_set_pin_output(HPM_GPIO0, GPIO_DO_GPIOA, rgb_gpio_pin);
+        gpio_set_pin_output(HPM_GPIO0, GPIO_DO_GPIOA, RGB_GPIO_PIN);
         return true;
     }
 
-    gpiom_set_pin_controller(HPM_GPIOM, GPIO_DO_GPIOA, rgb_spi_pin, gpiom_soc_gpio0);
-    gpiom_enable_pin_visibility(HPM_GPIOM, GPIO_DO_GPIOA, rgb_spi_pin, gpiom_soc_gpio0);
-    gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, rgb_spi_pin, 0U);
+    gpiom_set_pin_controller(HPM_GPIOM, GPIO_DO_GPIOA, RGB_SPI_PIN, gpiom_soc_gpio0);
+    gpiom_enable_pin_visibility(HPM_GPIOM, GPIO_DO_GPIOA, RGB_SPI_PIN, gpiom_soc_gpio0);
+    gpio_write_pin(HPM_GPIO0, GPIO_DO_GPIOA, RGB_SPI_PIN, 0U);
     HPM_IOC->PAD[IOC_PAD_PA07].FUNC_CTL = IOC_PA07_FUNC_CTL_GPIO_A_07;
-    gpio_set_pin_output(HPM_GPIO0, GPIO_DO_GPIOA, rgb_spi_pin);
+    gpio_set_pin_output(HPM_GPIO0, GPIO_DO_GPIOA, RGB_SPI_PIN);
     HPM_IOC->PAD[IOC_PAD_PA07].PAD_CTL =
         (HPM_IOC->PAD[IOC_PAD_PA07].PAD_CTL & ~IOC_PAD_PAD_CTL_PS_MASK) | IOC_PAD_PAD_CTL_PE_MASK;
 
@@ -109,15 +108,15 @@ bool probex_board_status_led_init(void)
     timing.master_config.sclk_freq_in_hz = rgb_spi_hz;
     if (timing.master_config.clk_src_freq_in_hz != 6U * rgb_spi_hz ||
         spi_master_timing_init(HPM_SPI0, &timing) != status_success ||
-        spi_get_tx_fifo_size(HPM_SPI0) < rgb_frame_bytes / sizeof(uint32_t))
+        spi_get_tx_fifo_size(HPM_SPI0) < RGB_FRAME_BYTES / sizeof(uint32_t))
         return false;
 
     spi_control_config_t control = {0};
     spi_master_get_default_control_config(&control);
-    return spi_control_init(HPM_SPI0, &control, rgb_frame_bytes, 0U) == status_success;
+    return spi_control_init(HPM_SPI0, &control, RGB_FRAME_BYTES, 0U) == status_success;
 }
 
-static void rgb_encode_frame(uint32_t grb, uint8_t frame[rgb_frame_bytes])
+static void rgb_encode_frame(uint32_t grb, uint8_t frame[RGB_FRAME_BYTES])
 {
     uint32_t symbols = 0U;
     unsigned bits = 0U;
@@ -156,7 +155,7 @@ void probex_board_status_led_poll(probex_status_led_state_t state)
         return;
     }
 
-    uint8_t frame[rgb_frame_bytes];
+    uint8_t frame[RGB_FRAME_BYTES];
     rgb_encode_frame(color, frame);
     /* The entire frame fits in the FIFO in 8-bit Data Merge mode. */
     for (unsigned i = 0U; i < sizeof(frame); i += sizeof(uint32_t))

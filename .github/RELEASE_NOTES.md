@@ -8,7 +8,7 @@ Download the image ZIP and its matching SHA-256 file from **Assets**. Verify the
 
 | 探针型号 / Probe | 应用文件 / Application | 如何进入 UF2 模式 / Enter UF2 mode |
 |---|---|---|
-| HSLink Pro v1.2.1 | `images/hslink_pro_v121.uf2` | 按住 BOOT 键上电，保留原厂 CherryUF2。Hold BOOT at power-on. **UF2 only.** |
+| HSLink Pro v1.0 / v1.2.1 / v1.3.1 | `images/hslink_pro.uf2` | 按住 BOOT 键上电，保留原厂 CherryUF2。Hold BOOT at power-on. **UF2 only.** |
 | ProbeX OB（HPM5100EVK RevB 板载） | `images/probex_ob.uf2` | 按住探针 OTA 键（PA10）上电或复位。Hold the probe’s OTA button at power-on or reset. |
 | akaLink Lite | `images/akalink_lite.uf2` | 在 ProbeX Desktop 选择「进入 UF2 Bootloader」。Use **Enter UF2 Bootloader**. PA09 is TDO, not a boot button. |
 | HPM5300EVK | `images/hpm5300evk-uf2.uf2` | 复位时拉低 PA09。Hold PA09 low during reset. |

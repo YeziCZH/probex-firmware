@@ -6,7 +6,7 @@
 #define PROBEX_AKALINK_LITE_BOARD_PINS_H
 
 #include <stdbool.h>
-#include "../hslink_pro_v121/scan_clocks.h"
+#include "../hslink_pro/scan_clocks.h"
 
 /* CDC target UART: UART2 on PA08/PA09, shared with target JTAG TDI/TDO. */
 #define PROBER_BOARD_CDC_UART_INSTANCE_NAME      "UART2"
@@ -112,7 +112,7 @@
 #define PROBER_BOARD_CJTAG_DMI_BURST hslink_dmi_burst
 #define PROBER_BOARD_CJTAG_PACED_WORD_SCAN hslink_cjtag_paced_word_locked
 #define PROBEX_PACED_SLOT_BYTES 3072U
-#include "../hslink_pro_v121/board_io.h"
-#include "../hslink_pro_v121/scan.h"
+#include "../hslink_pro/board_io.h"
+#include "../hslink_pro/scan.h"
 
 #endif
