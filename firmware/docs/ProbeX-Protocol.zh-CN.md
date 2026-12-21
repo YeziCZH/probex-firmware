@@ -701,16 +701,17 @@ WCH 主机按接口能力位启用原生事务和停机采集（位 60–63）�
 
 | Bit | 能力 | Bit | 能力 |
 |---:|---|---:|---|
-| `0` | SWJ 输出（`kind 1`） | `7` | 可恢复的逐项目标错误（`0x80` 标志） |
-| `1` | SWD 输入采样（`kind 2`） | `8` | SWDv2 `TARGETSEL`（`kind 7`） |
-| `2` | 原始 JTAG 移位（`kind 3`） | `9` | DPv3 APv2 寄存器（`kind 8`） |
-| `3` | 原始 SWD DAP（`kind 4`） | `10` | 显式 JTAG 链（`0x0C`） |
-| `4` | ADIv5 MEM-AP（`kind 5`） | `11` | 扩展 MEM-AP（`kind 9`） |
-| `5` | 从 Run-Test/Idle 附接 JTAG | `12` | SWJ 引脚直接控制（`0x0D`） |
-| `6` | 完整 DP/AP 访问（`kind 6`） | `13` | Cortex-M 原生调试（`0x0E`） |
+| `0` | SWJ 输出（`kind 1`） | `8` | SWDv2 `TARGETSEL`（`kind 7`） |
+| `1` | SWD 输入采样（`kind 2`） | `9` | DPv3 APv2 寄存器（`kind 8`） |
+| `2` | 原始 JTAG 移位（`kind 3`） | `10` | 显式 JTAG 链（`0x0C`） |
+| `3` | 原始 SWD DAP（`kind 4`） | `11` | 扩展 MEM-AP（`kind 9`） |
+| `4` | ADIv5 MEM-AP（`kind 5`） | `12` | SWJ 引脚直接控制（`0x0D`） |
+| `5` | 从 Run-Test/Idle 附接 JTAG | `13` | Cortex-M 原生调试（`0x0E`） |
+| `6` | 完整 DP/AP 访问（`kind 6`） | `14` | `CORE_REGISTER_BATCH`（`0x09`）最多 32 项只读 |
+| `7` | 可恢复的逐项目标错误（`0x80` 标志） | — | — |
 
-> 位 14（0x4000）允许在对应链路的 0x09 请求中一次读取最多 32 个寄存器。未公布该位时，或请求中包含写操作时，最多 16 项。0x0B 的 max_ops 不变。akaLink Lite、HSLink Pro、HPM5301EVK Lite 和 HPM5300EVK 均启用此能力。完整启用原生调试的 akaLink Lite 公布 swd_flags = 0x7BDB、jtag_flags = 0x7EF5。
-> 完整启用上述能力与原生调试的板型公布 `swd_flags = 0x3BDB`、`jtag_flags = 0x3EF5`（未启用原生调试时为 `0x1BDB` / `0x1EF5`）。
+> 位 14（`0x4000`）允许在对应链路的 `0x09` 请求中一次读取最多 32 个寄存器。未公布该位时，或请求中包含写操作时，最多 16 项。`0x0B` 的 `max_ops` 不变。akaLink Lite、HSLink Pro、HPM5301EVK Lite 和 HPM5300EVK 均启用此能力，在启用原生调试时公布 `swd_flags = 0x7BDB`、`jtag_flags = 0x7EF5`（未启用原生调试时为 `0x5BDB` / `0x5EF5`）。
+> 启用完整 DFP 与原生调试但未启用位 14 的板型公布 `swd_flags = 0x3BDB`、`jtag_flags = 0x3EF5`（未启用原生调试时为 `0x1BDB` / `0x1EF5`）。
 
 #### `0x0B EXECUTE_DAP_BATCH`
 
@@ -873,13 +874,14 @@ ProbeX Lite／HSLink Pro FGPIO 在已连接的 Arm JTAG 上也支持 `0x0F`。�
 
 | 调试接口 | 支持的整数 MHz 档位 | 总档位数（含亚 MHz） |
 |---|---|---:|
-| JTAG、Arm JTAG、cJTAG、Arm SWD | 1、2、3、4、5、6、8、9、10、12、15、18、20、25、30 | 各 27 档 |
+| JTAG、Arm JTAG、cJTAG、Arm SWD（参考 EVK 板卡；HSLink Pro / akaLink Lite 的 cJTAG 同此） | 1、2、3、4、5、6、8、9、10、12、15、18、20、25、30 | 各 27 档 |
+| Arm SWD（HSLink Pro / akaLink Lite） | 1、2、3、4、8、10、12、15、18、20、30 | 13 档（含 100 和 500 kHz） |
 | WCH SDI（参考 EVK 板卡） | 1、2、3、4、5、6、7、8、9、10 | 22 档 |
-| WCH SDI（HSLink Pro） | 1、2、5、6、9 | 7 档（含 100 和 500 kHz） |
+| WCH SDI（HSLink Pro / akaLink Lite） | 1、2、5、6、9 | 7 档（含 100 和 500 kHz） |
 | WCH RVSWD（FGPIO 参考 EVK 板卡） | 1、2、3、4、5、6、8、9、10、12、15、18、20、24 | 26 档 |
-| WCH RVSWD（HSLink Pro） | 1、2、5、10、15、20 | 8 档（含 100 和 500 kHz） |
+| WCH RVSWD（HSLink Pro / akaLink Lite） | 1、2、5、10、15、20 | 8 档（含 100 和 500 kHz） |
 
-akaLink Lite 的四线 JTAG 和 Arm JTAG 均支持 100、500 kHz 以及 1、2、3、4、5、8、10、12、15、18、20、30 MHz。
+HSLink Pro 和 akaLink Lite 使用 FGPIO 时，四线 JTAG 和 Arm JTAG 均支持 100、500 kHz 以及 1、2、5、10、15、20、30 MHz；akaLink Lite 在这两个接口上还额外支持 3、4、8、12、18 MHz（共 14 档）。
 
 ProbeX OB 使用 FGPIO 时，四线 JTAG 最高支持 30 MHz，cJTAG 最高支持 25 MHz。
 

@@ -59,7 +59,7 @@ ProbeX 的 [USB 协议](docs/ProbeX-Protocol.zh-CN.md)定义主机和调试探�
 |---|---|
 | **运行控制与停机快照** | 支持停核、等待停机以及带 `stop_id` 前置校验的恢复/单步（防止对过期停机现场误放行），单次应答直接带回 `CPUID`、`DHCSR`、`DFSR`、`PC` 与 `stop_id`。 |
 | **事务式 FPB / DWT 断点与观察点** | 查询比较器槽位，原子安装/清除 FPB 执行断点与 DWT 读/写/读写观察点；自带回读校验、必要时临时停核并在清理通过后自动恢复，支持按 `token` 查询缓存回执避免重复执行。 |
-| **核心寄存器有序批量读写** | 单次 USB 往返混合读写最多 16 个核心/浮点寄存器（低至 `1.66 ms`，较逐笔访问提速 **2.5×**），自动检测 FPU（`MVFR0`）并自动保存/恢复 `DCRDR`。 |
+| **核心寄存器有序批量读写** | 单次 USB 往返混合读写最多 16 个核心/浮点寄存器，只读批可扩展至最多 **32 个寄存器**（由 `GET_DFP_CAPS` 位 14 公布，HSLink Pro、akaLink Lite、HPM5301EVK Lite 与 HPM5300EVK 均已启用并结合 MEM-AP 分组快路径加速；16 寄存器低至 `1.66 ms`，较逐笔访问提速 **2.5×**），自动检测 FPU（`MVFR0`）并自动保存/恢复 `DCRDR`。 |
 | **CMSIS-Pack DFP 线上批处理** | 支持 SWDv2 `TARGETSEL`、DPv3 APv2、8/16/32/64 位扩展 MEM-AP、显式多 TAP JTAG 链以及 `__errorcontrol` 可恢复容错执行。 |
 
 ### RISC-V 原语（RV32 / RV64）
@@ -99,11 +99,13 @@ HSLink Pro v1.0、v1.2.1 和 v1.3.1 共用 `hslink_pro` UF2。固件读取 eFuse
 
 v1.0 的电平转换器通过 R13 直接接到 `TRANS_VCC`，没有独立的 `PORT_EN`。固件仍会检查 VTref 和内部电压是否匹配。端口关闭表示停止通信，不能隔离目标引脚。PA31 控制的目标供电保持关闭。
 
+v1.3.1 的 `ADC_TVCC`（`PB09`）采样的是 `P_EN`（`PY00`）开关之后的 `TVCC_OUT` 而非 `TRANS_VCC`，`PORT_EN` 移至 `PA31`、`UART_EN` 位于 `PA04`。选择固定电压档位或 `Auto` 检测到有效外部 VTref 且稳定后，固件会打开 `P_EN`；若端口启用期间出现持续掉压，固件会锁存关闭 `P_EN`。v1.0 与 v1.2.1 的 `P_EN` 保持关闭。
+
 使用 cJTAG 后，首次请求 TAP 复位的四线 JTAG 配置会在识别目标前额外发送 23 个 TMS 高电平时钟和 1 个低电平时钟，使目标从 OScan1 回到四线模式。释放引脚或重建 USB 会话仍会保留同步请求，整个过程不触发 nRESET。
 
 **HSLink Pro 外部 SPI** 使用调试口上的 SPI2，对应逻辑实例 0。TCK（PB11）接 SCLK，TDI（PB13）接 MOSI，TDO（PB12）接 MISO，TMS（PA29）接低有效片选，同时连接地线与 VTref。使用前先释放调试会话。默认固件支持单线 SPI 模式 0–3、DMA、全双工、半双工、跨帧保持片选和分阶段传输。不支持双线、四线或 FPGA 配置 GPIO。
 
-**ProbeX Lite（akaLink Lite）** 与 HSLink Pro 共用 FGPIO 扫描引擎。四线 JTAG 支持 100、500 kHz 以及 1、2、3、4、5、8、10、12、15、18、20、30 MHz。Arm SWD、Arm JTAG、RISC-V JTAG 和 cJTAG OScan1 的频率范围为 100 kHz 至 30 MHz，WCH SDI 参考时钟为 100 kHz 至 9 MHz，短帧 RVSWD 为 100 kHz 至 20 MHz。另支持 Raw JTAG 和 cJTAG。SWIO 接 J103.7，SWCLK 接 J103.9。akaLink Lite 默认构建 TinyUF2 应用。
+**ProbeX Lite（akaLink Lite）** 与 HSLink Pro 共用 FGPIO 扫描引擎。四线 JTAG 支持 100、500 kHz 以及 1、2、3、4、5、8、10、12、15、18、20、30 MHz；Arm SWD 支持 100、500 kHz 以及 1、2、3、4、8、10、12、15、18、20、30 MHz。Arm SWD、Arm JTAG、RISC-V JTAG 和 cJTAG OScan1 的频率范围为 100 kHz 至 30 MHz，WCH SDI 参考时钟为 100 kHz 至 9 MHz，短帧 RVSWD 为 100 kHz 至 20 MHz。另支持 Raw JTAG 和 cJTAG。SWIO 接 J103.7，SWCLK 接 J103.9。akaLink Lite 默认构建 TinyUF2 应用。
 ```sh
 cmake -S . -B build/akalink-lite-uf2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DTOOLCHAIN=nds-gcc \
       -DPROBEX_BOARD=akalink_lite -DBOARD=hpm5301evklite -DHPM_BUILD_TYPE=flash_uf2
@@ -148,12 +150,12 @@ ProbeX OB 与 Lite 共用 RV32 原生调试命令和 JTAG/cJTAG 连续采样逻�
 - **HSLink Pro**：务必通过 `HPMBOOT` 拖入 `.uf2` 升级，以保留板载 CherryUF2 引导器。接 WCH 目标时，`SWIO` 接 `J1.7`（SDI 建议外接约 `1 kΩ` 上拉电阻），RVSWD 另接 `SWCLK` 至 `J1.9`，并接通 `VTref` 与 `GND`。PA29 的 22 kΩ 内部上拉位于电平转换器内侧。若目标侧已有弱上拉，固件可检测慢上升沿并在发送时短暂拉高。CH32X315 已实测无需额外电阻即可连接。读应答期间仍由目标侧上拉，悬空线路不能依赖此功能。 在 CH32X315 和 CH32V407 上，SDI 的 7 档（100 kHz 至 9 MHz）和 RVSWD 的 8 档（100 kHz 至 20 MHz）均通过了连接、停机、单步和恢复测试。
 - WCH SDI 和 RVSWD 根据芯片 ID 在 CH32X315 的全部 64 KiB SRAM 和 CH32V407VET6 的全部 200 KiB SRAM 上启用批量传输。芯片 ID 未知或地址位于 SRAM 以外时，保留请求的访问宽度。
 - WCH SDI 和 RVSWD 支持 RV32 原生触发器事务、RAM 软件断点、单步越过执行断点及停机上下文采集。通过 `Control 0x2A` 和 `RISC-V 0x01` 查询固件能力，实际槽位和观察点支持取决于目标内核。
-- HSLink Pro v1.2.1 在 RVSWD 模式下以推挽方式驱动 SWCLK。20 MHz 常规和窄应答模式下，SRAM 连续传输在换向时采样 SWIO，线电平持续为低时保留完整等待。读写均逐帧检查 ACK，每组最多 32 字节，组末读取 ABSTRACTCS。读取结果在整组检查通过后交付。Release UF2 固件在暂停的 CH32X315 上实测 30 组，每组每方向传输 8 次 16 KiB，读取中位数为 558.1 kB/s，写入中位数为 571.3 kB/s。CH32V407 在相同条件下保留窄应答采样，读取和写入中位数分别为 555.0 和 618.9 kB/s。
+- HSLink Pro 在 RVSWD 模式下以推挽方式驱动 SWCLK。20 MHz 常规和窄应答模式下，SRAM 连续传输在换向时采样 SWIO，线电平持续为低时保留完整等待。读写均逐帧检查 ACK，每组最多 32 字节，组末读取 ABSTRACTCS。读取结果在整组检查通过后交付。Release UF2 固件在 HSLink Pro v1.2.1 与暂停的 CH32X315 上实测 30 组，每组每方向传输 8 次 16 KiB，读取中位数为 558.1 kB/s，写入中位数为 571.3 kB/s。CH32V407 在相同条件下保留窄应答采样，读取和写入中位数分别为 555.0 和 618.9 kB/s。
 - **HSLink Pro 的 RVSWD 时钟**支持 100 kHz、500 kHz、1 MHz、2 MHz、5 MHz、10 MHz、15 MHz、20 MHz。
 - **HSLink Pro 的 SDI 时序参考频率**支持 100 kHz、500 kHz、1 MHz、2 MHz、5 MHz、6 MHz、9 MHz。
 - **HSLink Pro 复位极性**按探针硬件版本选择。释放 `nRESET` 时，v1.0 的 PB15 输出高电平，v1.2.1 和 v1.3.1 的 PB15 输出低电平。OTP 未写入硬件版本时按 v1.0 处理。
 - **HPM5301EVK Lite / HPM5300EVK**：调试口为固定 3.3 V 逻辑电平且无 VTref 互锁，接 1.8 V 等非 3.3 V 目标须外加电平转换。SPI 实例 0 与调试口共用引脚（Lite 对应 `J5.13` CS#、`J5.5` SCK、`J5.9` MISO/IO1、`J5.7` MOSI/IO0），固件自动互斥；FPGA 配置复位为 `J3.11`，默认 `CDONE` 为 `J3.13`。
-- **akaLink Lite**：目标 JTAG 使用 20-pin `J103` IDC 接口并经 SN74LVC1T45 电平转换：`J103.5` TDI = `PA08`（`U110`）、`J103.7` TMS/SWDIO = `PA28`（`U111`，方向由 `PA30` 控制）、`J103.9` TCK = `PA27`（`U112`）、`J103.13` TDO = `PA09`（`U113`）、`J103.15` nSRST 由 `PA26` 经 Q104 开漏拉低（`PA26` 高电平断言复位），`J103.1` `VTref` 接电平转换器 B 侧和 `PB10` ADC0.2 分压输入。`J102`（`PA04–PA07`、`RESETN`）是探针 MCU 自身的烧录调试口，不是目标接口。调试采集和 `nRESET` 断言要求 `VTref` 处于匹配范围（`1.7–5.0 V`）；持续掉压会释放目标侧引脚并重置会话。A 侧固定为 3.3 V，目标侧由硬件跟随 VTref。`Control 0x27` 只上报只读 Auto（预设 5，掩码 `0x0020`），`io_mv` 取自 VTref，不提供可编程目标供电。UART2 CDC 与 TDI/TDO 共用 `PA08`/`PA09`，仅在 SWD、SDI、RVSWD 或 cJTAG 会话中且主机置位 DTR 时启用。其他情况下保留 CDC 枚举，丢弃主机写入的数据，引脚由 GPIO 控制。通过 `enter_bootloader` 可分别选择 TinyUF2 或 ROM ISP。
+- **akaLink Lite**：目标 JTAG 使用 20-pin `J103` IDC 接口并经 SN74LVC1T45 电平转换：`J103.5` TDI = `PA08`（`U110`）、`J103.7` TMS/SWDIO = `PA28`（`U111`，方向由 `PA30` 控制）、`J103.9` TCK = `PA27`（`U112`）、`J103.13` TDO = `PA09`（`U113`）、`J103.15` nSRST 由 `PA26` 经 Q104 开漏拉低（`PA26` 高电平断言复位），`J103.1` `VTref` 接电平转换器 B 侧和 `PB10` ADC0.2 分压输入。`J102`（`PA04–PA07`、`RESETN`）是探针 MCU 自身的烧录调试口，不是目标接口。调试采集和 `nRESET` 断言要求 `VTref` 处于匹配范围（`1.7–5.0 V`）；持续掉压会释放目标侧引脚并重置会话。SWD 模式下，相邻请求之间会保持 `SWCLK` 输出低电平，空闲 10 ms 后或显式释放/紧急禁用时再释放。A 侧固定为 3.3 V，目标侧由硬件跟随 VTref。`Control 0x27` 只上报只读 Auto（预设 5，掩码 `0x0020`），`io_mv` 取自 VTref，不提供可编程目标供电。UART2 CDC 与 TDI/TDO 共用 `PA08`/`PA09`，仅在 SWD、SDI、RVSWD 或 cJTAG 会话中且主机置位 DTR 时启用。其他情况下保留 CDC 枚举，丢弃主机写入的数据，引脚由 GPIO 控制。通过 `enter_bootloader` 可分别选择 TinyUF2 或 ROM ISP。
 
 ---
 

@@ -705,16 +705,17 @@ Layout: `version:u8(1), max_ops:u8(16), reserved:u16(0), swd_flags:u16, jtag_fla
 
 | Bit | Capability | Bit | Capability |
 |---:|---|---:|---|
-| `0` | SWJ output (`kind 1`) | `7` | Recoverable per-item target fault (`0x80` flag) |
-| `1` | SWD input sample (`kind 2`) | `8` | SWDv2 `TARGETSEL` (`kind 7`) |
-| `2` | Raw JTAG shift (`kind 3`) | `9` | DPv3 APv2 register (`kind 8`) |
-| `3` | Raw SWD DAP (`kind 4`) | `10` | Explicit JTAG chain (`0x0C`) |
-| `4` | ADIv5 MEM-AP (`kind 5`) | `11` | Extended MEM-AP (`kind 9`) |
-| `5` | JTAG attach from Run-Test/Idle | `12` | Direct SWJ pin control (`0x0D`) |
-| `6` | Full DP/AP access (`kind 6`) | `13` | Cortex-M native debug (`0x0E`) |
+| `0` | SWJ output (`kind 1`) | `8` | SWDv2 `TARGETSEL` (`kind 7`) |
+| `1` | SWD input sample (`kind 2`) | `9` | DPv3 APv2 register (`kind 8`) |
+| `2` | Raw JTAG shift (`kind 3`) | `10` | Explicit JTAG chain (`0x0C`) |
+| `3` | Raw SWD DAP (`kind 4`) | `11` | Extended MEM-AP (`kind 9`) |
+| `4` | ADIv5 MEM-AP (`kind 5`) | `12` | Direct SWJ pin control (`0x0D`) |
+| `5` | JTAG attach from Run-Test/Idle | `13` | Cortex-M native debug (`0x0E`) |
+| `6` | Full DP/AP access (`kind 6`) | `14` | 32-item read-only `CORE_REGISTER_BATCH` (`0x09`) |
+| `7` | Recoverable per-item target fault (`0x80` flag) | — | — |
 
-> Bit 14 (0x4000) permits up to 32 read-only items per 0x09 request on that transport. Without this bit, or for any request containing writes, the limit remains 16. The 0x0B max_ops field is unchanged. akaLink Lite, HSLink Pro, HPM5301EVK Lite and HPM5300EVK enable this capability. With native debug, akaLink Lite reports swd_flags = 0x7BDB and jtag_flags = 0x7EF5.
-> Boards with full DFP and native debug enabled report `swd_flags = 0x3BDB`, `jtag_flags = 0x3EF5` (`0x1BDB` / `0x1EF5` without native debug).
+> Bit 14 (`0x4000`) permits up to 32 read-only items per `0x09` request on that transport. Without this bit, or for any request containing writes, the limit remains 16. The `0x0B` `max_ops` field is unchanged. akaLink Lite, HSLink Pro, HPM5301EVK Lite and HPM5300EVK all enable this capability and report `swd_flags = 0x7BDB`, `jtag_flags = 0x7EF5` with native debug enabled (`0x5BDB` / `0x5EF5` without native debug).
+> Boards with full DFP and native debug but without bit 14 report `swd_flags = 0x3BDB`, `jtag_flags = 0x3EF5` (`0x1BDB` / `0x1EF5` without native debug).
 
 #### `0x0B EXECUTE_DAP_BATCH`
 
@@ -877,13 +878,14 @@ The following **12 sub-MHz steps** map in order to `freq_bitmap` `bits 101–112
 
 | Transport | Supported Integer MHz Steps | Total Steps (incl. Sub-MHz) |
 |---|---|---:|
-| JTAG, Arm JTAG, cJTAG, Arm SWD | 1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 18, 20, 25, 30 | 27 each |
+| JTAG, Arm JTAG, cJTAG, Arm SWD (reference EVK boards; cJTAG on HSLink Pro / akaLink Lite) | 1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 18, 20, 25, 30 | 27 each |
+| Arm SWD (HSLink Pro / akaLink Lite) | 1, 2, 3, 4, 8, 10, 12, 15, 18, 20, 30 | 13 (100 and 500 kHz below 1 MHz) |
 | WCH SDI (reference EVK boards) | 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 | 22 |
-| WCH SDI (HSLink Pro) | 1, 2, 5, 6, 9 | 7 (100 and 500 kHz below 1 MHz) |
+| WCH SDI (HSLink Pro / akaLink Lite) | 1, 2, 5, 6, 9 | 7 (100 and 500 kHz below 1 MHz) |
 | WCH RVSWD (FGPIO reference EVK boards) | 1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 18, 20, 24 | 26 |
-| WCH RVSWD (HSLink Pro) | 1, 2, 5, 10, 15, 20 | 8 (100 and 500 kHz below 1 MHz) |
+| WCH RVSWD (HSLink Pro / akaLink Lite) | 1, 2, 5, 10, 15, 20 | 8 (100 and 500 kHz below 1 MHz) |
 
-HSLink Pro and akaLink Lite with FGPIO use 100 kHz, 500 kHz, 1 MHz, 2 MHz, 5 MHz, 10 MHz, 15 MHz, 20 MHz and 30 MHz for four-wire JTAG and Arm JTAG. akaLink Lite also supports 3, 4, 8, 12 and 18 MHz on both interfaces.
+HSLink Pro and akaLink Lite with FGPIO use 100 kHz, 500 kHz, 1 MHz, 2 MHz, 5 MHz, 10 MHz, 15 MHz, 20 MHz and 30 MHz for four-wire JTAG and Arm JTAG. akaLink Lite also supports 3, 4, 8, 12 and 18 MHz on both interfaces (14 steps total).
 
 ProbeX OB with FGPIO supports up to 30 MHz for four-wire JTAG and up to 25 MHz for cJTAG.
 
