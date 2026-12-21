@@ -664,7 +664,13 @@ hslink_jtag_masks_30:
     .endif
     dmi_capture \half
     .if clock\@ == 4
+#ifdef PROBEX_AKALINK_LITE
+    /* Clock 5 is preloaded. Align bit 5 with TDI before the pair loop
+     * rotates once to emit bit 6 on the next clock. */
+    rori a0, a0, 32 + 5 - HSLINK_TDI_PIN
+#else
     rori a0, a0, 24
+#endif
     li t4, 13
     nop
     .else
