@@ -103,7 +103,7 @@ v1.0 的电平转换器通过 R13 直接接到 `TRANS_VCC`，没有独立的 `PO
 
 **HSLink Pro 外部 SPI** 使用调试口上的 SPI2，对应逻辑实例 0。TCK（PB11）接 SCLK，TDI（PB13）接 MOSI，TDO（PB12）接 MISO，TMS（PA29）接低有效片选，同时连接地线与 VTref。使用前先释放调试会话。默认固件支持单线 SPI 模式 0–3、DMA、全双工、半双工、跨帧保持片选和分阶段传输。不支持双线、四线或 FPGA 配置 GPIO。
 
-**ProbeX Lite（akaLink Lite）** 与 HSLink Pro v1.2.1 共用 FGPIO 扫描引擎和离散时钟表。Arm SWD、Arm JTAG、RISC-V JTAG 和 cJTAG OScan1 的频率范围为 100 kHz 至 30 MHz，WCH SDI 参考时钟为 100 kHz 至 9 MHz，短帧 RVSWD 为 100 kHz 至 20 MHz。另支持 Raw JTAG 和 cJTAG。SWIO 接 J103.7，SWCLK 接 J103.9。akaLink Lite 默认构建 TinyUF2 应用。
+**ProbeX Lite（akaLink Lite）** 与 HSLink Pro 共用 FGPIO 扫描引擎。四线 JTAG 支持 100、500 kHz 以及 1、2、3、4、5、8、10、12、15、18、20、30 MHz。Arm SWD、Arm JTAG、RISC-V JTAG 和 cJTAG OScan1 的频率范围为 100 kHz 至 30 MHz，WCH SDI 参考时钟为 100 kHz 至 9 MHz，短帧 RVSWD 为 100 kHz 至 20 MHz。另支持 Raw JTAG 和 cJTAG。SWIO 接 J103.7，SWCLK 接 J103.9。akaLink Lite 默认构建 TinyUF2 应用。
 ```sh
 cmake -S . -B build/akalink-lite-uf2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DTOOLCHAIN=nds-gcc \
       -DPROBEX_BOARD=akalink_lite -DBOARD=hpm5301evklite -DHPM_BUILD_TYPE=flash_uf2

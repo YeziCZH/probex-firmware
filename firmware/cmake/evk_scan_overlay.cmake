@@ -13,7 +13,7 @@ elseif(PROBEX_BOARD STREQUAL "akalink_lite")
     # Key each image by the rounded half-period at 360 MHz.
     set(PROBEX_SCAN_OVERLAY_ALIGNMENT 32)
     set(scan_overlay_arm_swd 6 9 10 12 15 18 23)
-    set(scan_overlay_arm_jtag 6 9 12 18)
+    set(scan_overlay_arm_jtag 6 9 10 12 15 18 23)
     set(scan_overlay_cjtag 6 7 9 10 12 15 18 20 23)
     set(scan_overlay_wch_rvswd 9 12 18 36)
 endif()

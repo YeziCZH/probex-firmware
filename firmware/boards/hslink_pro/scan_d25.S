@@ -78,14 +78,10 @@ hslink_\kind\()_\mhz:
     li t3, 0
     .set group_size\@, \slots
     .ifc \kind,jtag
-    .if \mhz == 18 || \mhz == 20
+    .if \mhz == 20
     /* Enter at the first partial group, then reuse slots for the rest
      * of the raw scan. The full-frame DMI kernels share this ILM. */
-    .if \mhz == 18
-    .set group_size\@, 4
-    .else
     .set group_size\@, 8
-    .endif
     add t5, a0, a1
     addi t5, t5, 1
     addi a1, a1, -1
@@ -318,7 +314,7 @@ hslink_jtag_masks_30:
 /* Two Run-Test/Idle clocks do the whole frame-to-frame handoff. The first
  * stores the captured word and ACK. The second builds the next TDI stream.
  * A failed ACK discards its staged word and stops before the next frame. */
-    .macro arm_drw_tail half, width, mid
+    .macro arm_drw_tail half, high, width, mid
     .if \half == 6
     /* Five issue slots per half-cycle after each edge. Move the next
      * load ahead of the second falling edge to hide its latency. */
@@ -373,7 +369,7 @@ hslink_jtag_masks_30:
     sw a0, 0(s1)
     addi s1, s1, 4
     addi t5, s3, -2
-    .rept \half - 8
+    .rept \high - 8
     nop
     .endr
     sw a4, HSLINK_TCK_CLEAR(a3)
@@ -392,7 +388,7 @@ hslink_jtag_masks_30:
     xor a1, a1, t0
     addi s2, s2, -1
     mv a2, a5
-    .rept \half - 5
+    .rept \high - 5
     nop
     .endr
     .endif
@@ -421,7 +417,7 @@ hslink_jtag_masks_30:
 
 /* Shift an Idle-to-Idle DR frame as a 32-clock block and a short tail.
  * TDI/TMS transitions rotate through the positions of their GPIO pins.
- * Preserve the raw scanner's TDO slot, including the one-bit lag at 18 MHz. */
+ * Preserve the raw scanner's TDO slot, one slot before the next falling edge. */
     .macro midrate_dr name, low, high, capture, width, batch=0
     rate_image arm_jtag, \low
     .set period\@, \low + \high
@@ -504,7 +500,7 @@ hslink_jtag_masks_30:
     j .Lmid_block\@
 .Lmid_end\@:
     .if \batch
-    arm_drw_tail \low, \width, 1
+    arm_drw_tail \low, \high, \width, 1
     .else
     sw a4, HSLINK_TCK_CLEAR(a3)
     srli a7, a7, 59 - \width
@@ -727,7 +723,7 @@ hslink_jtag_masks_30:
     .set clock\@, clock\@ + 1
     .endr
     .if \batch
-    arm_drw_tail \half, \width, 0
+    arm_drw_tail \half, \half, \width, 0
     .endif
 .Ldmi_idle\@:
     sw a4, HSLINK_TCK_CLEAR(a3)

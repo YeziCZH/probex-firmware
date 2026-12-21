@@ -94,10 +94,18 @@ typedef struct {
 static const scan_clock_t s_fixed_clocks[] = {
 #define JTAG_CLOCK(mhz, low, high) { (mhz) * 1000000U, hslink_jtag_##mhz, hslink_swd_tx_##mhz, hslink_swd_rx_##mhz, HSLINK_SCAN_SLOTS(mhz), hslink_jtag_dmi_##mhz },
 #define SWD_CLOCK(mhz, low, high) { (mhz) * 1000000U, NULL, hslink_swd_tx_##mhz, hslink_swd_rx_##mhz, HSLINK_SCAN_SLOTS(mhz), NULL },
+#ifdef PROBEX_AKALINK_LITE
+    { 8000000U, hslink_jtag_8, NULL, NULL, HSLINK_SCAN_SLOTS(8), hslink_jtag_dmi_8 },
+    JTAG_CLOCK(10, 18, 18)
+    JTAG_CLOCK(12, 15, 15)
+    JTAG_CLOCK(15, 12, 12)
+    JTAG_CLOCK(18, 10, 10)
+#else
     JTAG_CLOCK(10, 18, 18)
     SWD_CLOCK(12, 15, 15)
     JTAG_CLOCK(15, 12, 12)
     SWD_CLOCK(18, 10, 10)
+#endif
     { 20000000U, hslink_jtag_20, hslink_swd_tx_20, hslink_swd_rx_20, HSLINK_SCAN_SLOTS(20), hslink_jtag_dmi_20 },
 #ifndef PROBEX_AKALINK_LITE
     { 25000000U, NULL, hslink_swd_tx_25, NULL, HSLINK_SCAN_SLOTS(25), NULL },
@@ -357,7 +365,7 @@ static bool swd_start(uint32_t hz, bool drive_data)
     const bool active = scan_active();
     if (active) {
         s_swd_driving = drive_data;
-        s_swd_clock = clock;
+        s_swd_clock = clock && clock->tx ? clock : NULL;
         s_swd_half = half;
         s_swd_hz = hz;
     }

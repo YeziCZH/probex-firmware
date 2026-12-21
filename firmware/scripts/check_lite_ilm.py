@@ -82,8 +82,8 @@ if edges - allowed:
     sys.exit(1)
 
 images = {s for s in functions if s.startswith('.scan_')}
-if len(images) != 25 or len({bases[s] for s in images}) != 1:
-    sys.exit("Expected 24 rate images and one SDI image sharing a slot")
+if len(images) != 28 or len({bases[s] for s in images}) != 1:
+    sys.exit("Expected 27 rate images and one SDI image sharing a slot")
 for section in images:
     for _, name in functions[section]:
         if name.startswith('hslink_'):

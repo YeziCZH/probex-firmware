@@ -103,7 +103,7 @@ After cJTAG, the first four-wire JTAG configuration that requests a TAP reset al
 
 **HSLink Pro external SPI** uses SPI2 as logical instance 0 on the debug connector. Connect TCK (PB11) to SCLK, TDI (PB13) to MOSI, TDO (PB12) to MISO and TMS (PA29) to active-low CS. Connect ground and VTref. Release the debug session before opening SPI. The default firmware supports single-lane SPI modes 0–3, DMA, full and half duplex, held CS and phased transfers. Dual/quad I/O and FPGA configuration GPIO are unavailable.
 
-**ProbeX Lite (akaLink Lite)** uses the same FGPIO scan engines and discrete clock tables as HSLink Pro v1.2.1. Arm SWD, Arm JTAG, RISC-V JTAG and cJTAG OScan1 span 100 kHz to 30 MHz. WCH SDI reference clocks span 100 kHz to 9 MHz and short-frame RVSWD spans 100 kHz to 20 MHz. Raw JTAG and cJTAG are also available. Use J103.7 for SWIO and J103.9 for SWCLK. The default akaLink Lite build targets TinyUF2.
+**ProbeX Lite (akaLink Lite)** shares the HSLink Pro FGPIO scan engines. Four-wire JTAG supports 100 and 500 kHz and 1, 2, 3, 4, 5, 8, 10, 12, 15, 18, 20 and 30 MHz. Arm SWD, Arm JTAG, RISC-V JTAG and cJTAG OScan1 span 100 kHz to 30 MHz. WCH SDI reference clocks span 100 kHz to 9 MHz and short-frame RVSWD spans 100 kHz to 20 MHz. Raw JTAG and cJTAG are also available. Use J103.7 for SWIO and J103.9 for SWCLK. The default akaLink Lite build targets TinyUF2.
 ```sh
 cmake -S . -B build/akalink-lite-uf2 -G Ninja -DCMAKE_BUILD_TYPE=Release -DTOOLCHAIN=nds-gcc \
       -DPROBEX_BOARD=akalink_lite -DBOARD=hpm5301evklite -DHPM_BUILD_TYPE=flash_uf2
