@@ -671,7 +671,7 @@ WCH 主机按接口能力位启用原生事务和停机采集（位 60–63）�
 | `0x06` | `ATTACH_JTAG` | `clock_hz:u32, bypass_ir_bits:u8, flags:u8, reserved:u8[2]` | `idcode:u32`；`flags=0` 标准附接并确认电源，`bit 0=1` 从已知 Run-Test/Idle 附接 |
 | `0x07` | `PERIODIC_DUMP` | 17 B 起 + 可选多段 `[addr:u32, bytes:u16]` | 周期内存读取（见 7.5 节，特性位 `bit 4`） |
 | `0x08` | `RTT` | 12 B 头（下行附数据） | 12 B 头（上行附数据），见 7.5 节（特性位 `bit 5`） |
-| `0x09` | `CORE_REGISTER_BATCH` | 6 B 头 + `1–16` 项 6 B 描述 | 核心寄存器有序批量读写（见 7.2 节，特性位 `bit 7`） |
+| `0x09` | `CORE_REGISTER_BATCH` | 6 B 头 + `1–16（只读可达 32）` 项 6 B 描述 | 核心寄存器有序批量读写（见 7.2 节，特性位 `bit 7`） |
 | `0x0A` | `GET_DFP_CAPS` | 空 | 12 B DFP 批处理能力与预算（见 7.3 节） |
 | `0x0B` | `EXECUTE_DAP_BATCH` | 8 B 头 + `1–16` 条变长操作 | 有界 DFP 线上操作批执行（见 7.3 节） |
 | `0x0C` | `ATTACH_JTAG_CHAIN` | `clock_hz:u32, active_tap:u8, flags:u8, tap_count:u8, reserved:u8, ir_lengths[tap_count]` | 指定多 TAP 链（TDO→TDI 顺序，最多 16 个 TAP、总 IR ≤ 64 位，所选 Arm DAP IR=4 位），返回 `idcode:u32` |
@@ -681,7 +681,7 @@ WCH 主机按接口能力位启用原生事务和停机采集（位 60–63）�
 
 ### 7.2 Cortex-M 核心寄存器批量读写（`0x09`）
 
-要求目标核心处于**停核状态**，单次 `1–16` 项混合读/写（`kind=0` 读、`kind=1` 写），由 `ENUM_DEBUG_TRANSPORTS` 特性位 `bit 7` 公布。
+要求目标核心处于**停核状态**，单次 `1–16` 项混合读/写（`kind=0` 读、`kind=1` 写），由 `ENUM_DEBUG_TRANSPORTS` 特性位 `bit 7` 公布。 只读请求可根据 0x0A 位 14 扩展到 32 项。
 
 | 方向 | 载荷（Body）布局 |
 |---|---|
@@ -709,6 +709,7 @@ WCH 主机按接口能力位启用原生事务和停机采集（位 60–63）�
 | `5` | 从 Run-Test/Idle 附接 JTAG | `12` | SWJ 引脚直接控制（`0x0D`） |
 | `6` | 完整 DP/AP 访问（`kind 6`） | `13` | Cortex-M 原生调试（`0x0E`） |
 
+> 位 14（0x4000）允许在对应链路的 0x09 请求中一次读取最多 32 个寄存器。未公布该位时，或请求中包含写操作时，最多 16 项。0x0B 的 max_ops 不变。akaLink Lite、HSLink Pro、HPM5301EVK Lite 和 HPM5300EVK 均启用此能力。完整启用原生调试的 akaLink Lite 公布 swd_flags = 0x7BDB、jtag_flags = 0x7EF5。
 > 完整启用上述能力与原生调试的板型公布 `swd_flags = 0x3BDB`、`jtag_flags = 0x3EF5`（未启用原生调试时为 `0x1BDB` / `0x1EF5`）。
 
 #### `0x0B EXECUTE_DAP_BATCH`
@@ -877,6 +878,8 @@ ProbeX Lite／HSLink Pro FGPIO 在已连接的 Arm JTAG 上也支持 `0x0F`。�
 | WCH SDI（HSLink Pro） | 1、2、5、6、9 | 7 档（含 100 和 500 kHz） |
 | WCH RVSWD（FGPIO 参考 EVK 板卡） | 1、2、3、4、5、6、8、9、10、12、15、18、20、24 | 26 档 |
 | WCH RVSWD（HSLink Pro） | 1、2、5、10、15、20 | 8 档（含 100 和 500 kHz） |
+
+akaLink Lite 的四线 JTAG 和 Arm JTAG 均支持 100、500 kHz 以及 1、2、3、4、5、8、10、12、15、18、20、30 MHz。
 
 ProbeX OB 使用 FGPIO 时，四线 JTAG 最高支持 30 MHz，cJTAG 最高支持 25 MHz。
 

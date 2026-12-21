@@ -82,7 +82,8 @@
     or t3, t3, t0
     .endm
 
-/* a0: remaining words in/out, a1: buffer, a2: runtime half period.
+/* a0: remaining words in/out, a1: buffer, a2: runtime half period
+ * or header transitions after START for the 30 MHz fixed kernel.
  * Return ACK 8 for bad parity. Keep the failed word in remaining. */
     .macro drw name, half, odd, write
     .if \half
@@ -134,7 +135,9 @@
     fall
     sw a6, 0x104(a5)
     sw a6, 0x204(a5)
-    .if \write
+    .if \half == 6
+    mv t1, a2
+    .elseif \write
     li t1, ((0xbb ^ (0xbb << 1)) >> 1)
     .else
     li t1, ((0x9f ^ (0x9f << 1)) >> 1)

@@ -675,7 +675,7 @@ WCH hosts check the interface bits for native transactions and stop capture (bit
 | `0x06` | `ATTACH_JTAG` | `clock_hz:u32, bypass_ir_bits:u8, flags:u8, reserved:u8[2]` | `idcode:u32`; `flags=0` full attach + power-up, `bit 0=1` attach from known Run-Test/Idle |
 | `0x07` | `PERIODIC_DUMP` | 17 B+ with optional `[addr:u32, bytes:u16]` segments | Periodic memory read (Section 7.5, feature `bit 4`) |
 | `0x08` | `RTT` | 12 B header (down-write appends data) | 12 B header (up-read appends data), Section 7.5 (feature `bit 5`) |
-| `0x09` | `CORE_REGISTER_BATCH` | 6 B header + `1–16` × 6 B items | Ordered Cortex-M core register batch (Section 7.2, feature `bit 7`) |
+| `0x09` | `CORE_REGISTER_BATCH` | 6 B header + `1–16 (up to 32 read-only)` × 6 B items | Ordered Cortex-M core register batch (Section 7.2, feature `bit 7`) |
 | `0x0A` | `GET_DFP_CAPS` | Empty | 12 B DFP batch capabilities & time budget (Section 7.3) |
 | `0x0B` | `EXECUTE_DAP_BATCH` | 8 B header + `1–16` variable-length ops | Bounded DFP wire batch execution (Section 7.3) |
 | `0x0C` | `ATTACH_JTAG_CHAIN` | `clock_hz:u32, active_tap:u8, flags:u8, tap_count:u8, reserved:u8, ir_lengths[tap_count]` | Explicit multi-TAP chain (TDO→TDI order, ≤ 16 TAPs, total IR ≤ 64 bits, selected Arm DAP IR=4), returns `idcode:u32` |
@@ -685,7 +685,7 @@ WCH hosts check the interface bits for native transactions and stop capture (bit
 
 ### 7.2 Cortex-M Core Register Batch (`0x09`)
 
-Requires a **halted** core. Supports `1–16` ordered mixed read/write items (`kind=0` read, `kind=1` write), advertised by `ENUM_DEBUG_TRANSPORTS` feature `bit 7`.
+Requires a **halted** core. Supports `1–16` ordered mixed read/write items (`kind=0` read, `kind=1` write), advertised by `ENUM_DEBUG_TRANSPORTS` feature `bit 7`. Read-only requests may extend to 32 items with bit 14 of 0x0A.
 
 | Direction | Body Layout |
 |---|---|
@@ -713,6 +713,7 @@ Layout: `version:u8(1), max_ops:u8(16), reserved:u16(0), swd_flags:u16, jtag_fla
 | `5` | JTAG attach from Run-Test/Idle | `12` | Direct SWJ pin control (`0x0D`) |
 | `6` | Full DP/AP access (`kind 6`) | `13` | Cortex-M native debug (`0x0E`) |
 
+> Bit 14 (0x4000) permits up to 32 read-only items per 0x09 request on that transport. Without this bit, or for any request containing writes, the limit remains 16. The 0x0B max_ops field is unchanged. akaLink Lite, HSLink Pro, HPM5301EVK Lite and HPM5300EVK enable this capability. With native debug, akaLink Lite reports swd_flags = 0x7BDB and jtag_flags = 0x7EF5.
 > Boards with full DFP and native debug enabled report `swd_flags = 0x3BDB`, `jtag_flags = 0x3EF5` (`0x1BDB` / `0x1EF5` without native debug).
 
 #### `0x0B EXECUTE_DAP_BATCH`
@@ -882,7 +883,7 @@ The following **12 sub-MHz steps** map in order to `freq_bitmap` `bits 101–112
 | WCH RVSWD (FGPIO reference EVK boards) | 1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 18, 20, 24 | 26 |
 | WCH RVSWD (HSLink Pro) | 1, 2, 5, 10, 15, 20 | 8 (100 and 500 kHz below 1 MHz) |
 
-HSLink Pro and akaLink Lite with FGPIO use 100 kHz, 500 kHz, 1 MHz, 2 MHz, 5 MHz, 10 MHz, 15 MHz, 20 MHz and 30 MHz for four-wire JTAG and Arm JTAG.
+HSLink Pro and akaLink Lite with FGPIO use 100 kHz, 500 kHz, 1 MHz, 2 MHz, 5 MHz, 10 MHz, 15 MHz, 20 MHz and 30 MHz for four-wire JTAG and Arm JTAG. akaLink Lite also supports 3, 4, 8, 12 and 18 MHz on both interfaces.
 
 ProbeX OB with FGPIO supports up to 30 MHz for four-wire JTAG and up to 25 MHz for cJTAG.
 

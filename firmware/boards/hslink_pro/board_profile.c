@@ -48,6 +48,7 @@ static const probex_board_info_t s_board_info = {
     .target_reset_owns_all_debug_pins = true,
     .cjtag_supported = true,
     .wch_transports_supported = true,
+    .arm_core_banked_reads = true,
     .swd_burst_irq_safe = true,
     .finish_swd_memory = hslink_swd_finish_memory,
     .paced_jtag_word_batch = true,

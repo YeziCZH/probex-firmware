@@ -57,6 +57,6 @@
         *(.text.arm_dap_read_batch_matches .text.tunnel_frame_peek_header .text.reset_transaction_owned)
         *(.text.abstract_memory_try_stream .text.wch_sdi_can_* .text.wch_rvswd_data1_available)
         *(.text.wch_pair_window .text.wch_program_buffer_edge .text.wch_set_data1_autoexec*)
-        *(.text.probex_wch_sdi_bypass_* .text.arm_jtag_sample_flush)
+        *(.text.probex_wch_sdi_bypass_* .text.arm_jtag_sample_flush .text.drain_read_with_status)
         *(.text.read_completion .text.word_checked .text.hslink_swd_finish_memory)
         *(.text.rd_probe_autoexec .text.rd_refresh_dm_info .text.probex_board_jtag_half_period_cycles)

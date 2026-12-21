@@ -116,6 +116,7 @@ static bool s_full_window;
 const probex_board_info_t *probex_board_info(void)
 {
     static probex_board_info_t board = {.swd_max_clock_hz = 1000000U, .arm_jtag_max_clock_hz = 1000000U};
+    board.arm_core_banked_reads = true;
     board.target_reset_supported = s_reset_available;
     board.arm_mem_burst_all_rates = board.swd_burst_irq_safe = s_full_window;
     return &board;
@@ -955,7 +956,7 @@ static void check_bidirectional_batch(void)
     sequences = false;
 }
 
-static void check_register_window(void)
+static void check_register_window(bool fused)
 {
     const mem_step_t steps[] = {
         {8U, 0x02000000U}, {3U, 0U}, {14U, 0x52U},
@@ -968,7 +969,7 @@ static void check_register_window(void)
         {8U, 0x02000000U},
     };
     reset_wire();
-    sequences = true;
+    sequences = fused;
     set_mem_steps(steps, sizeof(steps) / sizeof(steps[0]));
     assert(arm_dap_prepare_read_batch(1000000U, 2U) == PROBER_STATUS_OK);
     uint32_t value = 15U;
@@ -996,7 +997,8 @@ int main(void)
 {
     check_transaction_limit();
     check_transactions();
-    check_register_window();
+    check_register_window(true);
+    check_register_window(false);
     check_bidirectional_batch();
     check_full_window();
     check_write_window();
@@ -1005,8 +1007,8 @@ int main(void)
     const tunnel_frame_t caps_request = {.opcode = ARM_OP_GET_DFP_CAPS};
     assert(handle_get_dfp_caps(&session, &caps_request, &s_reply) == PROBER_STATUS_OK);
     assert(s_reply.body_length == 12U && s_reply.body[0] == 1U && s_reply.body[1] == 16U);
-    assert(probex_load_le16(s_reply.body + 2U) == 0U && probex_load_le16(s_reply.body + 4U) == 0x1bdbU);
-    assert(probex_load_le16(s_reply.body + 6U) == 0x1ef5U && probex_load_le32(s_reply.body + 8U) == 20000U);
+    assert(probex_load_le16(s_reply.body + 2U) == 0U && probex_load_le16(s_reply.body + 4U) == 0x5bdbU);
+    assert(probex_load_le16(s_reply.body + 6U) == 0x5ef5U && probex_load_le32(s_reply.body + 8U) == 20000U);
 
     assert(run(k_mixed, sizeof(k_mixed), 256U) == PROBER_STATUS_OK);
     check_prefix(3U, UINT16_MAX, 0U);

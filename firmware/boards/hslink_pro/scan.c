@@ -625,6 +625,22 @@ static bool swd_fixed_recover(uint8_t request, uint32_t *data, uint8_t *ack)
     return *ack == SWD_ACK_FAULT || swd_exchange(request, data, ack, 1U, SWD_MAX_ATTEMPTS - 1U);
 }
 
+#ifdef PROBEX_SWD_WINDOW_30
+/* Reuse the qualified burst kernels for a single aligned BD or DP word.
+ * Recover only the interrupted packet, never replay a completed selector. */
+bool probex_swd_window_word(uint8_t request, uint32_t *data)
+{
+    const unsigned header = swd_header(request);
+    const unsigned transitions = (header ^ (header << 1U)) & 0xfeU;
+    unsigned remaining = 1U;
+    uint8_t ack;
+    const bool write = !(request & SWD_REQ_READ);
+    if (s_swd_hz != 30000000U || !swd_fixed_slice(&remaining, (uintptr_t)data, write, transitions, &ack))
+        return false;
+    return !remaining || (swd_fixed_recover(request, data, &ack) && ack == SWD_ACK_OK);
+}
+#endif
+
 bool probex_swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack)
 {
     return swd_exchange(request, data, ack, 1U, SWD_MAX_ATTEMPTS);
@@ -1482,6 +1498,42 @@ void probex_wire_arm_jtag_stop(void)
 {
     s_arm_jtag = false;
 }
+
+#ifdef PROBEX_ARM_FAST_IR
+PROBER_DEBUG_RAMFUNC
+bool probex_arm_jtag_fast_ir_available(void)
+{
+    return s_arm_jtag && s_jtag_half == 6U;
+}
+
+/* Nine IR bits in slots 5..13. Toggle TMS at 1, 3, 13 and 15
+ * to leave Idle, enter Shift-IR, exit and return to Idle. */
+PROBER_DEBUG_RAMFUNC
+bool probex_arm_jtag_fast_ir(unsigned bits)
+{
+    /* DPACC (1010) and APACC (1011), LSB first, followed by five
+     * BYPASS ones. Only the first rising TDI edge differs. The scan
+     * owner patches the initial levels with interrupts masked. */
+    static uint32_t masks[34] = {
+        [3] = TMS, [7] = TMS, [14] = TDI, [16] = TDI,
+        [27] = TMS, [28] = TDI, [31] = TMS,
+    };
+    if (!hslink_debug_check_voltage())
+        return false;
+    const uint32_t irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
+    if (!scan_active() || !probex_arm_jtag_fast_ir_available()) {
+        restore_global_irq(irq);
+        return false;
+    }
+    masks[10] = (bits & 1U) ? TDI : 0U;
+    masks[12] = (bits & 1U) ? 0U : TDI;
+    masks[0] = DO_CLOCK.VALUE & TDI;
+    masks[1] = DO_A.VALUE & TMS;
+    (void)hslink_jtag_masks_30(masks, 16U);
+    restore_global_irq(irq);
+    return true;
+}
+#endif
 
 PROBER_DEBUG_RAMFUNC
 bool probex_arm_jtag_scan(uint64_t request, bool bypass, bool capture, uint64_t *response)

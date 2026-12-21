@@ -44,6 +44,7 @@ static const probex_board_info_t s_board_info = {
     .target_reset_owns_all_debug_pins = false,
     .cjtag_supported = true,
     .wch_transports_supported = true,
+    .arm_core_banked_reads = true,
     .swd_burst_irq_safe = true,
     .paced_word_stream_short = true,
     .paced_stream = &probex_lite_paced_stream,

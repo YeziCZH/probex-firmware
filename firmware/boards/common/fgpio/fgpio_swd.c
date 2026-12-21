@@ -357,10 +357,20 @@ static swd_clock_words_fn swd_clock_kernel(unsigned half, bool write)
 }
 
 
-static bool swd_mem_ap_burst(unsigned words, const uint8_t *write_data, uint8_t *read_data)
+/* At 30 MHz a2 supplies seven transitions after START. The fixed
+ * kernel consumes one instruction here, as for the literal DRW header. */
+static inline unsigned swd_header_transitions(unsigned request)
+{
+    const unsigned header = 0x81U | (request << 1U) | ((unsigned)__builtin_parity(request) << 5U);
+    return (header ^ (header << 1U)) >> 1U;
+}
+
+static bool swd_mem_ap_burst(uint8_t request, unsigned words, const uint8_t *write_data, uint8_t *read_data)
 {
     const bool write = write_data != NULL;
-    swd_clock_words_fn kernel = swd_clock_kernel(g_fgpio_debug_ticks, write);
+    const unsigned half = g_fgpio_debug_ticks;
+    const unsigned argument = half == 6U ? swd_header_transitions(request) : half;
+    swd_clock_words_fn kernel = swd_clock_kernel(half, write);
     uintptr_t buffer = (uintptr_t)(write ? write_data : read_data);
     /* Include header, turnaround, parity and the idle clock in each word. */
     const unsigned limit = MAX(1U, fgpio_slice_clocks(PROBER_BOARD_CPU_CLOCK_HZ, g_fgpio_debug_ticks) / 48U);
@@ -368,11 +378,12 @@ static bool swd_mem_ap_burst(unsigned words, const uint8_t *write_data, uint8_t 
         const unsigned count = MIN(words, limit);
         unsigned remaining = count;
         const uint32_t irq = fgpio_irq_mask();
-        if (g_fgpio_debug_owner != fgpio_debug_swd || probex_usb_protocol_reset_pending()) {
+        if (g_fgpio_debug_owner != fgpio_debug_swd || g_fgpio_debug_ticks != half ||
+            probex_usb_protocol_reset_pending()) {
             fgpio_irq_restore(irq);
             return false;
         }
-        const unsigned ack = kernel(&remaining, buffer, g_fgpio_debug_ticks);
+        const unsigned ack = kernel(&remaining, buffer, argument);
         fgpio_irq_restore(irq);
         const unsigned completed = count - remaining;
         buffer += completed * 4U;
@@ -384,7 +395,7 @@ static bool swd_mem_ap_burst(unsigned words, const uint8_t *write_data, uint8_t 
             return false;
         }
         uint32_t value = write ? probex_load_le32((const uint8_t *)buffer) : 0U;
-        if (!swd_burst_retry(write ? 0x0dU : 0x0fU, &value, (uint8_t)ack, 1U))
+        if (!swd_burst_retry(request, &value, (uint8_t)ack, 1U))
             return false;
         if (!write)
             probex_store_le32((uint8_t *)buffer, value);
@@ -393,6 +404,17 @@ static bool swd_mem_ap_burst(unsigned words, const uint8_t *write_data, uint8_t 
     }
     return true;
 }
+
+#ifdef PROBEX_SWD_WINDOW_30
+bool probex_swd_window_word(uint8_t request, uint32_t *data)
+{
+    if (!s_swd_period || g_fgpio_debug_ticks != 6U)
+        return false;
+    uint8_t *bytes = (uint8_t *)data;
+    return (request & SWD_REQ_READ) ? swd_mem_ap_burst(request, 1U, NULL, bytes)
+                                    : swd_mem_ap_burst(request, 1U, bytes, NULL);
+}
+#endif
 
 PROBER_DEBUG_RAMFUNC
 bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write_data, uint8_t *read_data)
@@ -418,7 +440,7 @@ bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write_data, uint8_t 
         }
         return true;
     }
-    return swd_mem_ap_burst(words, write_data, read_data);
+    return swd_mem_ap_burst(write_data ? 0x0dU : 0x0fU, words, write_data, read_data);
 }
 
 bool probex_board_swd_prepare_clock(uint32_t hz)

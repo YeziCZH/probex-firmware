@@ -38,6 +38,15 @@ probex_status_t arm_jtag_memory(uint8_t ap, uint32_t address, unsigned words,
                                const uint8_t *write, uint8_t *read);
 probex_status_t arm_jtag_sample_begin(uint8_t ap, uint32_t address);
 probex_status_t arm_jtag_timer_begin(uint8_t ap, uint32_t address, bool banked);
+/** Read a core word after selecting the banked debug window.
+ * @param[in] offset Byte offset of DHCSR (0) or DCRDR (8).
+ * @param[out] value Word returned after the status check.
+ * @param[in] selector Optional DCRSR selector before reading DHCSR.
+ * @return Transfer status.
+ */
+probex_status_t arm_jtag_core_begin(uint8_t ap, uint32_t address);
+probex_status_t arm_jtag_core_end(uint8_t ap);
+probex_status_t arm_jtag_core_read(unsigned offset, uint32_t *value, const uint8_t *selector);
 bool arm_jtag_timer_read(unsigned lane, uint32_t *previous);
 probex_status_t arm_jtag_sample_post(uint8_t *previous);
 probex_status_t arm_jtag_sample_flush(uint8_t data[4]);

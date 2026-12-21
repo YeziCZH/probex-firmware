@@ -161,6 +161,7 @@ typedef struct probex_board_info {
     bool wch_transports_supported;
     bool swd_burst_irq_safe;
     bool arm_mem_burst_all_rates; /**< Interruptible SWD and JTAG-DP bursts, including short windows. */
+    bool arm_core_banked_reads; /**< Use MEM-AP BD0..2 for halted core register batches. */
     bool paced_jtag_word_batch;
     bool paced_word_stream_short;
     const probex_paced_stream_t *paced_stream; /**< NULL when timed streaming is unavailable. */
@@ -467,6 +468,14 @@ void probex_swd_stop(void);
  * @return true if the requested sequence completed.
  */
 bool probex_swd_sequence(unsigned bits, bool drive, uint64_t tx, uint64_t *rx);
+#ifdef PROBEX_SWD_WINDOW_30
+bool probex_swd_window_word(uint8_t request, uint32_t *data);
+#endif
+#ifdef PROBEX_ARM_FAST_IR
+bool probex_arm_jtag_fast_ir_available(void);
+bool probex_arm_jtag_fast_ir(unsigned bits);
+#endif
+
 /** Exchange one SWD request on the open link and return its wire ACK separately.
  * @param[in] request SWD APnDP, RnW and A[3:2] request bits in the low nibble.
  * @param[in,out] data Payload to write, or destination for the received 32-bit word.

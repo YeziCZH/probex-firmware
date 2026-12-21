@@ -384,6 +384,8 @@ if(PROBEX_BOARD STREQUAL "hslink_pro" OR PROBEX_BOARD STREQUAL "akalink_lite")
                  APPEND PROPERTY COMPILE_OPTIONS "-mno-save-restore")
     target_compile_definitions(app PRIVATE
         PROBEX_ENABLE_ARM_STRICT_DUMP=1
+        PROBEX_ARM_FAST_IR=1
+        PROBEX_SWD_WINDOW_30=1
         PROBEX_ENABLE_ARM_PACED_RTT=1
         PROBEX_LIMIT_DEBUG_ILM=1
     )
@@ -466,6 +468,8 @@ else()
     endif()
     target_compile_definitions(app PRIVATE
         "PROBEX_CDC_UART_PINS=\"board_pins_evk.h\""
+        PROBEX_ARM_FAST_IR=1
+        PROBEX_SWD_WINDOW_30=1
         PROBEX_LITE_FGPIO_PACED=1
         "PROBER_PACED_RAMFUNC=PROBER_DEBUG_RAMFUNC"
         "PROBEX_PACED_BUFFER_COUNT=${PROBEX_PACED_BUFFER_COUNT}"

@@ -130,6 +130,13 @@ static bool instruction(unsigned ir)
         return true;
     /* All the other TAPs receive the all-ones BYPASS instruction. */
     const uint64_t bits = ~(UINT64_C(0xf) << s_ir_tdo_offset) | ((uint64_t)ir << s_ir_tdo_offset);
+#ifdef PROBEX_ARM_FAST_IR
+    if (s_ir_bits == 9U && !s_ir_tdo_offset && (ir == ARM_JTAG_IR_APACC || ir == ARM_JTAG_IR_DPACC) &&
+        probex_arm_jtag_fast_ir_available()) {
+        if (probex_usb_protocol_reset_pending() || !probex_arm_jtag_fast_ir(ir))
+            return false;
+    } else
+#endif
     if (!scan(true, bits, s_ir_bits, NULL))
         return false;
     s_instruction = ir;
@@ -534,6 +541,51 @@ probex_status_t arm_jtag_timer_begin(uint8_t ap, uint32_t address, bool banked)
     if ((banked && !word(ARM_JTAG_IR_DPACC, ARM_JTAG_SELECT_W, &select)) ||
         check_status() != ARM_JTAG_REPLY_OK || !instruction(ARM_JTAG_IR_APACC))
         return memory_fault();
+    return PROBER_STATUS_OK;
+}
+
+/* The preceding halted-core check configured a word-increment AP.
+ * BD accesses never advance TAR, so only SELECT needs restoring. */
+probex_status_t arm_jtag_core_begin(uint8_t ap, uint32_t address)
+{
+    if (!fast_geometry() || !arm_jtag_active() || s_ap != ap || s_protocol_v1)
+        return PROBER_STATUS_UNAVAILABLE;
+    s_ap = UINT32_MAX;
+    uint32_t select = ((uint32_t)ap << 24U) | 0x10U;
+    if (!word(ARM_JTAG_IR_APACC, ARM_JTAG_TAR_W, &address) ||
+        !word(ARM_JTAG_IR_DPACC, ARM_JTAG_SELECT_W, &select) ||
+        check_status() != ARM_JTAG_REPLY_OK)
+        return memory_fault();
+    return PROBER_STATUS_OK;
+}
+
+probex_status_t arm_jtag_core_end(uint8_t ap)
+{
+    uint32_t select = (uint32_t)ap << 24U;
+    if (!arm_jtag_active() || !word(ARM_JTAG_IR_DPACC, ARM_JTAG_SELECT_W, &select) ||
+        check_status() != ARM_JTAG_REPLY_OK)
+        return memory_fault();
+    s_ap = ap;
+    return PROBER_STATUS_OK;
+}
+
+/* The caller holds the DHCSR window in AP bank 1. A selector write is
+ * issued once, even if the core needs more than one DHCSR poll. */
+probex_status_t arm_jtag_core_read(unsigned offset, uint32_t *value, const uint8_t *selector)
+{
+    if (!value || (offset != 0U && offset != 8U) || (offset && selector))
+        return PROBER_STATUS_INVALID_ARGUMENT;
+    if (!arm_jtag_active() || probex_usb_protocol_reset_pending())
+        return memory_fault();
+    uint64_t response;
+    uint8_t data[4];
+    /* BD1 write = 010, BD0/BD2 read = 001/101 in JTAG-DP request order. */
+    if (!instruction(ARM_JTAG_IR_APACC) ||
+        (selector && (!dr_frame(2U, *selector, false, &response) || !response_ok(response_ack(response)))) ||
+        !dr_frame(1U | (offset >> 1U), 0U, false, &response) || !response_ok(response_ack(response)) ||
+        !drain_read_with_status(data))
+        return memory_fault();
+    *value = probex_load_le32(data);
     return PROBER_STATUS_OK;
 }
 

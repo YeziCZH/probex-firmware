@@ -22,6 +22,7 @@
 
 #define ARM_DAP_MEMORY_BODY_SIZE 12U
 #define ARM_CORE_BATCH_MAX       16U
+#define ARM_CORE_READ_MAX        32U
 #define ARM_CORE_DHCSR           0xe000edf0U
 #define ARM_CORE_DCRSR           0xe000edf4U
 #define ARM_CORE_DCRDR           0xe000edf8U
@@ -50,6 +51,7 @@
 #else
 #define ARM_DFP_CAP_NATIVE      0U
 #endif
+#define ARM_DFP_CAP_CORE_READ32 0x4000U
 #define ARM_DFP_OP_SWJ_OUT           1U
 #define ARM_DFP_OP_SWD_IN            2U
 #define ARM_DFP_OP_JTAG              3U
@@ -104,7 +106,8 @@ static probex_status_t handle_get_dfp_caps(const probex_session_t *session, cons
     probex_store_le16(reply->body + 2U, 0U);
     const probex_board_info_t *board = probex_board_info();
     const uint16_t logical = ARM_DFP_CAP_MEM_AP | ARM_DFP_CAP_REG_ACCESS | ARM_DFP_CAP_IGNORE_FAULT |
-        ARM_DFP_CAP_APV2 | ARM_DFP_CAP_EXT_MEM | ARM_DFP_CAP_NATIVE;
+        ARM_DFP_CAP_APV2 | ARM_DFP_CAP_EXT_MEM | ARM_DFP_CAP_NATIVE |
+        (board->arm_core_banked_reads ? ARM_DFP_CAP_CORE_READ32 : 0U);
     const bool gpio = probex_board_debug_gpio_available();
     const uint16_t swd = board->swd_max_clock_hz
         ? ARM_DFP_CAP_SWJ_OUT | ARM_DFP_CAP_SWD_IN | ARM_DFP_CAP_DAP | ARM_DFP_CAP_TARGET_SELECT |
@@ -940,13 +943,19 @@ static probex_status_t arm_core_word(uint32_t hz, uint8_t ap, uint32_t address, 
     return status;
 }
 
+static probex_status_t arm_core_window_read(unsigned offset, uint32_t *value, const uint8_t *selector)
+{
+    return arm_jtag_selected() ? arm_jtag_core_read(offset, value, selector)
+                               : arm_dap_window_read(offset, value, selector);
+}
+
 static probex_status_t arm_core_wait_register(uint32_t hz, uint8_t ap, const uint8_t *selector)
 {
     const bool banked = selector != NULL;
     const uint32_t deadline = probex_pal_cycles32_now() + probex_pal_cycles_hz() / 500U;
     do {
         uint32_t dhcsr = 0U;
-        const probex_status_t status = banked ? arm_dap_window_read(0U, &dhcsr, selector)
+        const probex_status_t status = banked ? arm_core_window_read(0U, &dhcsr, selector)
                                               : arm_core_word(hz, ap, ARM_CORE_DHCSR, &dhcsr, false);
         if (status != PROBER_STATUS_OK) {
             return status;
@@ -982,7 +991,7 @@ static probex_status_t handle_arm_core_register_batch(const probex_session_t *se
         return reply_status(reply, opcode, PROBER_STATUS_NOT_CONFIGURED);
     }
     if (!(arm_jtag_active() ? hz == transport.clock_hz : probex_swd_rate_supported(hz)) ||
-        count == 0U || count > ARM_CORE_BATCH_MAX) {
+        count == 0U || count > ARM_CORE_READ_MAX) {
         return reply_status(reply, opcode, PROBER_STATUS_INVALID_ARGUMENT);
     }
     if (request->body_length != 6U + 6U * count) {
@@ -1009,14 +1018,14 @@ static probex_status_t handle_arm_core_register_batch(const probex_session_t *se
         read_only &= item[0] == 0U;
     }
 
+    const bool banked_reads = probex_board_info()->arm_core_banked_reads;
+    if (count > ARM_CORE_BATCH_MAX && (!read_only || !banked_reads))
+        return reply_status(reply, opcode, PROBER_STATUS_INVALID_ARGUMENT);
+
     probex_status_t status = arm_core_wait_register(hz, ap, NULL);
     uint32_t mvfr0 = 0U;
     if (status == PROBER_STATUS_OK && check_fpu) {
         status = arm_core_word(hz, ap, ARM_CORE_MVFR0, &mvfr0, false);
-    }
-    uint32_t saved_dcrdr = 0U;
-    if (status == PROBER_STATUS_OK) {
-        status = arm_core_word(hz, ap, ARM_CORE_DCRDR, &saved_dcrdr, false);
     }
     if (status != PROBER_STATUS_OK) {
         arm_dap_close_batch();
@@ -1025,8 +1034,10 @@ static probex_status_t handle_arm_core_register_batch(const probex_session_t *se
 
     /* Amortize bank selection only across multi-register reads. */
     bool banked = false;
-    if (read_only && count >= 4U) {
-        status = arm_dap_window_begin(hz, ap, ARM_CORE_DHCSR);
+    const bool jtag_window = arm_jtag_selected() && banked_reads;
+    if (read_only && count >= (banked_reads ? 2U : 4U)) {
+        status = jtag_window ? arm_jtag_core_begin(ap, ARM_CORE_DHCSR)
+                             : arm_dap_window_begin(hz, ap, ARM_CORE_DHCSR);
         if (status == PROBER_STATUS_UNAVAILABLE) {
             status = PROBER_STATUS_OK;
         } else if (status != PROBER_STATUS_OK) {
@@ -1035,6 +1046,16 @@ static probex_status_t handle_arm_core_register_batch(const probex_session_t *se
         } else {
             banked = true;
         }
+    }
+
+    uint32_t saved_dcrdr = 0U;
+    status = banked ? arm_core_window_read(8U, &saved_dcrdr, NULL)
+                    : arm_core_word(hz, ap, ARM_CORE_DCRDR, &saved_dcrdr, false);
+    if (status != PROBER_STATUS_OK) {
+        if (banked && jtag_window)
+            (void)arm_jtag_core_end(ap);
+        arm_dap_close_batch();
+        return reply_status(reply, opcode, status);
     }
 
     reply_status(reply, opcode, PROBER_STATUS_OK);
@@ -1063,7 +1084,7 @@ static probex_status_t handle_arm_core_register_batch(const probex_session_t *se
                     status = arm_core_wait_register(hz, ap, banked ? &item[1] : NULL);
                 }
                 if (status == PROBER_STATUS_OK && !write) {
-                    status = banked ? arm_dap_window_read(8U, &value, NULL)
+                    status = banked ? arm_core_window_read(8U, &value, NULL)
                                     : arm_core_word(hz, ap, ARM_CORE_DCRDR, &value, false);
                 }
                 item_status = status;
@@ -1073,7 +1094,9 @@ static probex_status_t handle_arm_core_register_batch(const probex_session_t *se
         probex_store_le32(result + 1U, item_status == PROBER_STATUS_OK && !write ? value : 0U);
     }
 
-    const probex_status_t bank_restore = banked ? arm_dap_window_end() : PROBER_STATUS_OK;
+    probex_status_t bank_restore = PROBER_STATUS_OK;
+    if (banked)
+        bank_restore = jtag_window ? arm_jtag_core_end(ap) : arm_dap_window_end();
     probex_status_t cleanup = status == PROBER_STATUS_OK && bank_restore == PROBER_STATUS_OK
                                   ? PROBER_STATUS_OK : arm_core_wait_register(hz, ap, NULL);
     if (cleanup == PROBER_STATUS_OK) {

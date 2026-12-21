@@ -712,7 +712,8 @@ static probex_status_t open_swd_ap(uint32_t hz, uint8_t ap, bool write, bool inc
 
 probex_status_t arm_dap_window_begin(uint32_t hz, uint8_t ap, uint32_t base)
 {
-    if (arm_jtag_selected() || !arm_dap_read_batch_matches(hz, ap) || !dap_sequences_ready())
+    if (arm_jtag_selected() || !arm_dap_read_batch_matches(hz, ap) ||
+        (!probex_board_info()->arm_core_banked_reads && !dap_sequences_ready()))
         return PROBER_STATUS_UNAVAILABLE;
     if (base & 15U)
         return PROBER_STATUS_INVALID_ARGUMENT;
@@ -731,14 +732,33 @@ probex_status_t arm_dap_window_read(unsigned offset, uint32_t *value, const uint
         return PROBER_STATUS_INVALID_STATE;
     if (!value || offset > 12U || (offset & 3U) || (selector && offset != 0U))
         return PROBER_STATUS_INVALID_ARGUMENT;
-    if (!s_mem_ap_open || !dap_sequences_ready() || probex_usb_protocol_reset_pending())
+    if (!s_mem_ap_open || probex_usb_protocol_reset_pending())
         return swd_fault();
 
     /* BD1 writes DCRSR (REGWnR clear). The following ordered BD0
      * read drains the write before its own RDBUFF and CTRL/STAT.
      * A WAIT on BD0 must never repeat the selector write. */
-    uint32_t status, result;
-    if (selector && probex_swd_transaction) {
+    uint32_t status = 0U, result = 0U;
+#ifdef PROBEX_SWD_WINDOW_30
+    if (s_mem_ap_hz == 30000000U) {
+        uint32_t scratch = selector ? *selector : 0U;
+        if ((selector && !probex_swd_window_word(AP_BD1_W, &scratch)) ||
+            !probex_swd_window_word((uint8_t)(offset | 3U), &scratch) ||
+            !probex_swd_window_word(DP_RDBUFF_R, &result) ||
+            !probex_swd_window_word(DP_CTRL_STAT_R, &status))
+            return swd_fault();
+    } else
+#endif
+    if (!dap_sequences_ready()) {
+        if (!probex_board_info()->arm_core_banked_reads)
+            return swd_fault();
+        /* Scalar SWD has the same posted-read ordering as the fused sequence. */
+        uint32_t discarded = 0U;
+        if ((selector && !dap_write(AP_BD1_W, *selector)) ||
+            !dap_word((uint8_t)(offset | 3U), &discarded) ||
+            !dap_word(DP_RDBUFF_R, &result) || !dap_word(DP_CTRL_STAT_R, &status))
+            return swd_fault();
+    } else if (selector && probex_swd_transaction) {
         probex_swd_result_t poll;
         if (!probex_swd_transaction(PROBEX_SWD_REG_POLL, *selector, 1U, NULL, &poll))
             return swd_fault();
@@ -759,7 +779,8 @@ probex_status_t arm_dap_window_end(void)
     if (!s_window_active)
         return PROBER_STATUS_INVALID_STATE;
     s_window_active = false;
-    if (!s_mem_ap_open || !dap_sequences_ready() || !dap_write(DP_SELECT_W, (uint32_t)s_mem_ap << 24U)) {
+    if (!s_mem_ap_open || (!probex_board_info()->arm_core_banked_reads && !dap_sequences_ready()) ||
+        !dap_write(DP_SELECT_W, (uint32_t)s_mem_ap << 24U)) {
         arm_dap_close_batch();
         return swd_fault();
     }
@@ -884,11 +905,12 @@ probex_status_t dap_memory(uint32_t hz, uint8_t ap, uint32_t address, unsigned w
         return arm_jtag_memory(ap, address, words, write_data, read_data);
     }
     const bool write = write_data != NULL;
-    /* Both RTT and ordered sequences drain posted accesses and check
+    /* RTT, banked core reads and ordered sequences drain posted accesses and check
      * CTRL/STAT before returning. Keep the same word-increment CSW
      * across direction changes inside an explicitly retained batch. */
     if (s_mem_ap_open && (s_window_active || s_mem_ap_hz != hz || s_mem_ap != ap ||
-                         (!rtt && s_mem_ap_write != write && !(keep_open && dap_sequences_ready()))))
+                         (!rtt && s_mem_ap_write != write && !(keep_open &&
+                          (dap_sequences_ready() || probex_board_info()->arm_core_banked_reads)))))
         arm_dap_close_batch();
     if (!s_mem_ap_open) {
         const probex_status_t status = open_swd_ap(hz, ap, write, true);

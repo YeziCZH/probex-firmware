@@ -80,6 +80,8 @@ static unsigned tdi_at(const uint8_t *tx, unsigned cycle)
     return (tx[cycle / 4U] >> (2U * (cycle % 4U))) & 1U;
 }
 
+static unsigned s_selector_writes;
+
 static uint64_t simulate_dr(uint64_t request, bool capture)
 {
     if (s_prime_wait_mask) {
@@ -109,8 +111,13 @@ static uint64_t simulate_dr(uint64_t request, bool capture)
         }
     } else if (s_ir == 0x0bU) {
         if (s_banked) {
-            assert(operation & 1U);
-            s_next_reply = 0x12340000U + (operation >> 1U);
+            if (operation == 2U) {
+                assert((request >> 3U) == 15U);
+                ++s_selector_writes;
+            } else {
+                assert(operation & 1U);
+                s_next_reply = 0x12340000U + (operation >> 1U);
+            }
         } else if (operation == 2U || operation == 3U) {
             if (s_batches && s_wait_op == operation) {
                 s_wait_op = 0U;
@@ -302,6 +309,15 @@ int main(void)
     }
     assert(arm_jtag_sample_flush(data) == PROBER_STATUS_OK && probex_load_le32(data) == 0x12340003U);
     assert(arm_jtag_sample_end(2U) == PROBER_STATUS_OK && !s_banked);
+    assert(arm_jtag_core_begin(1U, 0xe000edf0U) == PROBER_STATUS_UNAVAILABLE);
+    assert(arm_jtag_core_begin(2U, 0xe000edf0U) == PROBER_STATUS_OK && s_banked);
+    const uint8_t selector = 15U;
+    assert(arm_jtag_core_read(8U, &value, &selector) == PROBER_STATUS_INVALID_ARGUMENT);
+    assert(arm_jtag_core_read(0U, &value, &selector) == PROBER_STATUS_OK && value == 0x12340000U);
+    assert(arm_jtag_core_read(0U, &value, NULL) == PROBER_STATUS_OK && value == 0x12340000U);
+    assert(arm_jtag_core_read(8U, &value, NULL) == PROBER_STATUS_OK && value == 0x12340002U);
+    assert(s_selector_writes == 1U);
+    assert(arm_jtag_core_end(2U) == PROBER_STATUS_OK && !s_banked);
     test_windows();
 
     const uint8_t invalid[] = {32U, 4U, 29U};

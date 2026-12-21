@@ -54,6 +54,29 @@ bool probex_wire_arm_jtag_execute(const uint8_t *cycles, uint8_t *tdo, size_t co
     return fgpio_jtag_execute(cycles, tdo, count, fgpio_debug_jtag);
 }
 
+#ifdef PROBEX_ARM_FAST_IR
+bool probex_arm_jtag_fast_ir_available(void)
+{
+    return probex_wire_arm_jtag_active() && g_fgpio_debug_ticks <= 45U;
+}
+
+/* The checked clock driver starts with both lines high. Enter Shift-IR,
+ * shift DPACC or APACC followed by five BYPASS bits, then return to Idle. */
+bool probex_arm_jtag_fast_ir(unsigned bits)
+{
+    const uint8_t masks[16] = {
+        [0] = FGPIO_JTAG_TDI | FGPIO_DEBUG_DATA,
+        [1] = FGPIO_DEBUG_DATA, [3] = FGPIO_DEBUG_DATA,
+        [5] = (bits & 1U) ? FGPIO_JTAG_TDI : 0U,
+        [6] = (bits & 1U) ? 0U : FGPIO_JTAG_TDI,
+        [7] = FGPIO_JTAG_TDI, [8] = FGPIO_JTAG_TDI,
+        [13] = FGPIO_DEBUG_DATA, [14] = FGPIO_JTAG_TDI, [15] = FGPIO_DEBUG_DATA,
+    };
+    uint32_t samples[17];
+    return fgpio_jtag_clock_checked(masks, samples, 16U, g_fgpio_debug_ticks, fgpio_debug_jtag);
+}
+#endif
+
 static PROBER_DEBUG_RAMFUNC bool fgpio_arm_jtag_scan_frame(uint64_t request, unsigned width, bool capture, uint64_t *response)
 {
     const unsigned count = width + 9U;
