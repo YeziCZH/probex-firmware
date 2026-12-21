@@ -24,7 +24,7 @@ ProbeX brings these tools together over one USB connection. The probe tells the 
 
 ## Measured Performance Highlights
 
-These historical measurements use reference hardware and report USB payload throughput. Results vary by probe, target, clock and access method. WCH figures use a reference EVK. The SDI frequency is a timing reference.
+These measurements use reference hardware and report USB payload throughput. Results vary by probe, target, clock and access method. WCH figures use a reference EVK. The SDI frequency is a timing reference.
 
 ![ProbeX USB Measured Throughput Benchmarks](firmware/docs/figures/probex-throughput-en.svg)
 
@@ -34,7 +34,7 @@ These historical measurements use reference hardware and report USB payload thro
 | **Arm SRAM & SEGGER RTT** | 30 MHz | SWD **2.32 / 2.31 MB/s** · JTAG **2.00 / 1.99 MB/s** | SWD SEGGER RTT reaches **2.01 / 1.96 MB/s** (Up/Down) |
 | **RISC-V Memory & SEGGER RTT** | 30 MHz | 4-wire JTAG **1.85 / 1.82 MB/s** · cJTAG **627 / 628 kB/s** | 4-wire JTAG SEGGER RTT reaches **1.47 / 1.49 MB/s** (Up/Down) |
 | **WCH QingKe Debug** | 24 MHz / 10 MHz | RVSWD **700.6 kB/s** (CH32X315) · SDI **76.6 kB/s** | Supports live in-session SDI → RVSWD switch |
-| **16-register snapshots** | 30 MHz | Arm SWD **1.66 ms** · RISC-V JTAG **584–632 µs** | Cortex-M4 took 1.659 ms in a batch versus 4.269 ms for individual reads |
+| **16-register snapshots** | 30 MHz | Arm SWD **518 µs** · Arm JTAG **517 µs** · RISC-V JTAG **584–632 µs** | Arm results are median times for one batch of Cortex-M R0–R15 reads on akaLink Lite |
 | **Free-running capture** | 30 MHz | SWD **381,100 samples/s** · RISC-V JTAG **202,847 samples/s** | One 4 B word per sample. Four discontiguous RISC-V regions totaling 16 B reached **49,536 sets/s** |
 
 ## Supported hardware

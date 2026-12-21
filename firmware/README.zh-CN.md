@@ -28,7 +28,7 @@ ProbeX 的 [USB 协议](docs/ProbeX-Protocol.zh-CN.md)定义主机和调试探�
   - **Raw 原始扫描（30 MHz）**：四线 Raw JTAG `3.48 MB/s` · 两线 Raw cJTAG `1.06 MB/s`
 - **不停机观测与高效内核调试**：
   - 硬件定时周期内存采样（最多 16 个非连续区域，不停机）
-  - Cortex-M / RISC-V 有序寄存器与 CSR 批量读写（16 寄存器低至 `0.58–1.66 ms`）
+  - Cortex-M / RISC-V 有序寄存器与 CSR 批量读写（批量读取 16 个寄存器，Arm 约 `0.52 ms`，RISC-V 约 `0.58–0.63 ms`）
   - CMSIS-Pack DFP 线上批处理（SWDv2 `TARGETSEL`、DPv3 APv2、64 位 MEM-AP、`__errorcontrol`）
   - 事务式硬件断点、观察点、RAM `EBREAK` 软件断点与一键 `STEP_PAST`
 - **开箱即用与便捷升级**：
@@ -59,7 +59,7 @@ ProbeX 的 [USB 协议](docs/ProbeX-Protocol.zh-CN.md)定义主机和调试探�
 |---|---|
 | **运行控制与停机快照** | 支持停核、等待停机以及带 `stop_id` 前置校验的恢复/单步（防止对过期停机现场误放行），单次应答直接带回 `CPUID`、`DHCSR`、`DFSR`、`PC` 与 `stop_id`。 |
 | **事务式 FPB / DWT 断点与观察点** | 查询比较器槽位，原子安装/清除 FPB 执行断点与 DWT 读/写/读写观察点；自带回读校验、必要时临时停核并在清理通过后自动恢复，支持按 `token` 查询缓存回执避免重复执行。 |
-| **核心寄存器有序批量读写** | 单次 USB 往返混合读写最多 16 个核心/浮点寄存器，只读批可扩展至最多 **32 个寄存器**（由 `GET_DFP_CAPS` 位 14 公布，HSLink Pro、akaLink Lite、HPM5301EVK Lite 与 HPM5300EVK 均已启用并结合 MEM-AP 分组快路径加速；16 寄存器低至 `1.66 ms`，较逐笔访问提速 **2.5×**），自动检测 FPU（`MVFR0`）并自动保存/恢复 `DCRDR`。 |
+| **核心寄存器有序批量读写** | 单次 USB 往返混合读写最多 16 个核心/浮点寄存器，只读批可扩展至最多 **32 个寄存器**（由 `GET_DFP_CAPS` 位 14 公布，HSLink Pro、akaLink Lite、HPM5301EVK Lite 与 HPM5300EVK 均已启用并结合 MEM-AP 分组快路径加速；akaLink Lite 在 30 MHz 下批量读取 R0–R15 的中位耗时为 SWD **518 µs**、JTAG **517 µs**），自动检测 FPU（`MVFR0`）并自动保存/恢复 `DCRDR`。 |
 | **CMSIS-Pack DFP 线上批处理** | 支持 SWDv2 `TARGETSEL`、DPv3 APv2、8/16/32/64 位扩展 MEM-AP、显式多 TAP JTAG 链以及 `__errorcontrol` 可恢复容错执行。 |
 
 ### RISC-V 原语（RV32 / RV64）

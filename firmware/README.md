@@ -28,7 +28,7 @@ This guide covers wiring, features and installation for the HPM53xx reference po
   - **Raw Scan (30 MHz)**: `3.48 MB/s` (4-wire Raw JTAG) · `1.06 MB/s` (2-wire Raw cJTAG)
 - **Live Observation & High-Efficiency Debugging**:
   - Hardware-timed periodic memory capture (up to 16 non-contiguous regions, non-intrusive)
-  - Ordered Cortex-M & RISC-V register/CSR batches (`0.58–1.66 ms` per 16 registers)
+  - Ordered Cortex-M & RISC-V register/CSR batches (16-register reads in ~`0.52 ms` on Arm and `0.58–0.63 ms` on RISC-V)
   - CMSIS-Pack DFP wire batching (SWDv2 `TARGETSEL`, DPv3 APv2, 64-bit MEM-AP, `__errorcontrol`)
   - Transactional hardware breakpoints, watchpoints, RAM `EBREAK`, and one-shot `STEP_PAST`
 - **Effortless Deployment**:
@@ -59,7 +59,7 @@ Rather than forcing GDB servers, IDEs, or automation scripts to micromanage doze
 |---|---|
 | **Run Control & Halt Snapshots** | Halt, wait-for-halt, and `stop_id`-guarded resume/step (rejecting stale commands if the core already moved), returning `CPUID`, `DHCSR`, `DFSR`, `PC`, and `stop_id` in one reply. |
 | **Transactional FPB / DWT Points** | Query comparator slots and install/remove FPB execution breakpoints and DWT R/W/RW watchpoints with readback verification, temporary halt/auto-resume, and cached receipt lookup on lost packets. |
-| **Ordered Core Register Batch** | Read or write up to 16 mixed core & FPU registers—or read up to **32 registers** in a read-only batch (`GET_DFP_CAPS` bit 14, enabled on HSLink Pro, akaLink Lite, HPM5301EVK Lite and HPM5300EVK with banked MEM-AP SWD/JTAG fast paths)—in one USB round-trip (`1.66 ms` per 16 registers, **2.5× faster** than single transfers), with automatic FPU detection (`MVFR0`) and `DCRDR` save/restore. |
+| **Ordered Core Register Batch** | Read or write up to 16 mixed core & FPU registers—or read up to **32 registers** in a read-only batch (`GET_DFP_CAPS` bit 14, enabled on HSLink Pro, akaLink Lite, HPM5301EVK Lite and HPM5300EVK with banked MEM-AP SWD/JTAG fast paths)—in one USB round-trip (akaLink Lite at 30 MHz, median for R0–R15: **518 µs** over SWD and **517 µs** over JTAG), with automatic FPU detection (`MVFR0`) and `DCRDR` save/restore. |
 | **CMSIS-Pack DFP Wire Batching** | Execute bounded sequences with SWDv2 `TARGETSEL`, DPv3 APv2, 8/16/32/64-bit extended MEM-AP, explicit multi-TAP JTAG chains, and recoverable `__errorcontrol` fault handling. |
 
 ### RISC-V Primitives (RV32 / RV64)

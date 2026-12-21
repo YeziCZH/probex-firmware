@@ -24,7 +24,7 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 
 ## 实测性能亮点
 
-以下为参考硬件的历史实测值。吞吐量按 USB 净载荷计算，实际结果取决于探针、目标芯片、时钟和访问方式。WCH 数据来自参考 EVK，SDI 频率为时序参考。
+以下为参考硬件的实测值。吞吐量按 USB 净载荷计算，实际结果取决于探针、目标芯片、时钟和访问方式。WCH 数据来自参考 EVK，SDI 频率为时序参考。
 
 ![ProbeX USB 实测端到端吞吐对比图](firmware/docs/figures/probex-throughput-zh-CN.svg)
 
@@ -34,7 +34,7 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 | **Arm SRAM 读写与 RTT** | 30 MHz | SWD **2.32 / 2.31 MB/s** · JTAG **2.00 / 1.99 MB/s** | SWD SEGGER RTT 达 **2.01 / 1.96 MB/s**（上/下行） |
 | **RISC-V 内存与 RTT** | 30 MHz | 4 线 JTAG **1.85 / 1.82 MB/s** · cJTAG **627 / 628 kB/s** | 4 线 JTAG SEGGER RTT 达 **1.47 / 1.49 MB/s**（上/下行） |
 | **WCH QingKe 调试** | 24 MHz / 10 MHz | RVSWD **700.6 kB/s**（CH32X315）· SDI **76.6 kB/s** | 支持同会话 SDI → RVSWD 切换 |
-| **16 寄存器批量快照** | 30 MHz | Arm SWD **1.66 ms** · RISC-V JTAG **584–632 µs** | Cortex-M4 批量读取耗时 1.659 ms，逐笔读取耗时 4.269 ms |
+| **16 寄存器批量快照** | 30 MHz | Arm SWD **518 µs** · Arm JTAG **517 µs** · RISC-V JTAG **584–632 µs** | Arm 数据为 akaLink Lite 单批读取 Cortex-M R0–R15 的中位耗时 |
 | **不停机自由采样** | 30 MHz | SWD **381,100 点/秒** · RISC-V JTAG **202,847 点/秒** | 单点 4 B。RISC-V 四段非连续内存合计 16 B 时为 **49,536 组/秒** |
 
 ## 支持硬件
