@@ -50,7 +50,7 @@ void hslink_debug_release(void)
 
 void hslink_swd_park(void)
 {
-    akalink_io_debug_release();
+    akalink_io_swd_park();
 }
 
 bool probex_board_debug_gpio_available(void)
@@ -70,6 +70,7 @@ void probex_board_debug_pins_park(void)
 
 void probex_board_debug_pins_clear_park(void)
 {
+    akalink_io_clear_park();
 }
 
 void probex_board_debug_pins_emergency_disable(void)

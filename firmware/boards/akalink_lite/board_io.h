@@ -76,6 +76,8 @@ bool akalink_io_uart_available(void);
 bool akalink_io_debug_acquire(bool drive_bus, bool two_wire);
 bool akalink_io_debug_active(void);
 void akalink_io_debug_park(void);
+void akalink_io_swd_park(void);
+void akalink_io_clear_park(void);
 void akalink_io_debug_emergency_disable(void);
 void akalink_io_debug_release(void);
 bool akalink_io_swj_pins(bool jtag, uint8_t output, uint8_t select, uint8_t *sample);

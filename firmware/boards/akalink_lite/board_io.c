@@ -39,6 +39,8 @@ static bool s_led_ready;
 static bool s_reset_initialized;
 static bool s_reset_asserted;
 static bool s_debug_busy;
+static volatile bool s_clock_parked;
+static volatile uint32_t s_park_start;
 static volatile bool s_uart_pins_muxed;
 static volatile bool s_two_wire_active;
 static akalink_leds_t s_leds;
@@ -252,6 +254,8 @@ bool akalink_io_poll(bool cdc_open)
 {
     (void)cdc_open;
     const uint32_t now = (uint32_t)mchtmr_get_count(HPM_MCHTMR);
+    if (s_clock_parked && (int32_t)(now - s_park_start) >= (int32_t)(10U * s_poll_ticks))
+        akalink_io_clear_park();
     if (now - s_last_sample >= akalink_sample_interval_ms * s_poll_ticks) {
         s_last_sample = now;
         uint16_t mv = 0U;
@@ -351,6 +355,7 @@ bool akalink_io_debug_acquire(bool drive_bus, bool two_wire)
         restore_global_irq(irq & CSR_MSTATUS_MIE_MASK);
         return true;
     }
+    s_clock_parked = false;
     s_two_wire_active = two_wire;
     if (two_wire)
         AKALINK_GPIO_A_OE.CLEAR = 1UL << PROBER_JTAG_TDI_PIN;
@@ -388,10 +393,16 @@ void akalink_io_debug_park(void)
     AKALINK_GPIO_A_DO.SET = (1UL << PROBER_JTAG_TDI_PIN) | AKALINK_TMS_MASK;
 }
 
-static void debug_release_locked(void)
+static void debug_release_locked(bool park)
 {
+    s_clock_parked = park;
+    if (park) {
+        /* Keep SWCLK driven low between adjacent DAP requests. */
+        AKALINK_GPIO_A_DO.CLEAR = 1UL << PROBER_JTAG_TCK_PIN;
+        s_park_start = (uint32_t)mchtmr_get_count(HPM_MCHTMR);
+    }
     akalink_pa28_disable();
-    AKALINK_GPIO_A_OE.CLEAR = (1UL << PROBER_JTAG_TCK_PIN) |
+    AKALINK_GPIO_A_OE.CLEAR = (park ? 0U : (1UL << PROBER_JTAG_TCK_PIN)) |
         (1UL << PROBER_JTAG_TDI_PIN) | (1UL << PROBER_JTAG_TDO_PIN) | AKALINK_TMS_MASK;
     AKALINK_GPIO_A_DO.CLEAR = (1UL << PROBER_JTAG_TCK_PIN) | AKALINK_TMS_MASK;
     AKALINK_GPIO_A_DO.SET = 1UL << PROBER_JTAG_TDI_PIN;
@@ -402,17 +413,35 @@ static void debug_release_locked(void)
     set_uart_mux_locked(false);
 }
 
+void akalink_io_swd_park(void)
+{
+    const uint32_t irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
+    debug_release_locked(s_debug_busy && s_two_wire_active && !probex_usb_protocol_reset_pending());
+    restore_global_irq(irq & CSR_MSTATUS_MIE_MASK);
+}
+
+PROBER_DEBUG_RAMFUNC
+void akalink_io_clear_park(void)
+{
+    const uint32_t irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
+    if (s_clock_parked) {
+        AKALINK_GPIO_A_OE.CLEAR = 1UL << PROBER_JTAG_TCK_PIN;
+        s_clock_parked = false;
+    }
+    restore_global_irq(irq & CSR_MSTATUS_MIE_MASK);
+}
+
 void akalink_io_debug_release(void)
 {
     const uint32_t irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
-    debug_release_locked();
+    debug_release_locked(false);
     restore_global_irq(irq & CSR_MSTATUS_MIE_MASK);
 }
 
 void akalink_io_debug_emergency_disable(void)
 {
     const uint32_t irq = disable_global_irq(CSR_MSTATUS_MIE_MASK);
-    debug_release_locked();
+    debug_release_locked(false);
     restore_global_irq(irq & CSR_MSTATUS_MIE_MASK);
 }
 
