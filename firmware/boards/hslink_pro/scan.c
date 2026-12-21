@@ -425,6 +425,9 @@ enum {
 extern unsigned hslink_swd_write_words_30(unsigned *remaining, uintptr_t buffer, unsigned transitions);
 #define DECLARE_FIXED_WRITE_WORDS(mhz) \
     extern unsigned hslink_swd_write_words_##mhz(unsigned *remaining, uintptr_t buffer, unsigned transitions)
+#ifdef PROBEX_AKALINK_LITE
+DECLARE_FIXED_WRITE_WORDS(8);
+#endif
 DECLARE_FIXED_WRITE_WORDS(10);
 DECLARE_FIXED_WRITE_WORDS(12);
 DECLARE_FIXED_WRITE_WORDS(15);
@@ -516,6 +519,9 @@ static bool swd_fixed_write_slice(unsigned *remaining, uintptr_t buffer, unsigne
 
     unsigned (*kernel)(unsigned *, uintptr_t, unsigned);
     switch (hz) {
+#ifdef PROBEX_AKALINK_LITE
+    case 8000000U: kernel = hslink_swd_write_words_8; break;
+#endif
     case 10000000U: kernel = hslink_swd_write_words_10; break;
     case 12000000U: kernel = hslink_swd_write_words_12; break;
     case 15000000U: kernel = hslink_swd_write_words_15; break;
@@ -616,6 +622,15 @@ bool probex_swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack)
     return swd_exchange(request, data, ack, 1U, SWD_MAX_ATTEMPTS);
 }
 
+static inline bool swd_batch_write_enabled(bool fixed, bool batch_rate)
+{
+#ifdef PROBEX_AKALINK_LITE
+    return fixed || batch_rate;
+#else
+    return fixed || (batch_rate && s_swd_hz != 8000000U);
+#endif
+}
+
 static bool hslink_swd_drw_burst(unsigned words, const uint8_t *write, uint8_t *read, bool fixed)
 {
     uintptr_t buffer = (uintptr_t)(write ? write : read);
@@ -626,11 +641,7 @@ static bool hslink_swd_drw_burst(unsigned words, const uint8_t *write, uint8_t *
         s_swd_hz == 12000000U || s_swd_hz == 15000000U || s_swd_hz == 18000000U ||
         s_swd_hz == 20000000U;
     const bool batch_read = !write && batch_rate;
-    /* Keep 8 MHz writes packet-spaced. The AP exhausts its posted-write
-     * buffer after about sixteen unspaced words; draining often enough to
-     * batch this rate removes the throughput benefit and perturbs 30 MHz
-     * queued traffic. */
-    const bool batch_write = write && (fixed || (batch_rate && s_swd_hz != 8000000U));
+    const bool batch_write = write && swd_batch_write_enabled(fixed, batch_rate);
     /* Use the fastest qualified slice for 30 MHz. At other frequencies
      * service voltage and USB at the wire-time budget or after one word. */
     const unsigned limit = fixed ? 24U :
@@ -689,11 +700,7 @@ bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write, uint8_t *read
         s_swd_hz == 12000000U || s_swd_hz == 15000000U || s_swd_hz == 18000000U ||
         s_swd_hz == 20000000U;
     const bool batch_read = !write && batch_rate;
-    /* Keep 8 MHz writes packet-spaced. The AP exhausts its posted-write
-     * buffer after about sixteen unspaced words; draining often enough to
-     * batch this rate removes the throughput benefit and perturbs 30 MHz
-     * queued traffic. */
-    const bool batch_write = write && (fixed || (batch_rate && s_swd_hz != 8000000U));
+    const bool batch_write = write && swd_batch_write_enabled(fixed, batch_rate);
     if (words > 1U && (fixed || batch_read || (batch_write && ((uintptr_t)write & 3U) == 0U)))
         return hslink_swd_drw_burst(words, write, read, fixed);
     for (unsigned i = 0U; i < words; ++i) {
@@ -1483,6 +1490,9 @@ typedef unsigned (*arm_drw_kernel_t)(const uint32_t *, uint32_t *, unsigned, uns
     extern unsigned hslink_arm_drw_##mhz##_35(const uint32_t *, uint32_t *, unsigned, unsigned, unsigned); \
     extern unsigned hslink_arm_drw_##mhz##_36(const uint32_t *, uint32_t *, unsigned, unsigned, unsigned);
 HSLINK_JTAG_SCAN_CLOCKS(ARM_DRW_DECLARE)
+#ifdef PROBEX_AKALINK_LITE
+    ARM_DRW_DECLARE(30, 6, 6)
+#endif
 #undef ARM_DRW_DECLARE
 
 static inline ATTR_ALWAYS_INLINE arm_drw_kernel_t arm_drw_kernel(unsigned width)
@@ -1490,6 +1500,9 @@ static inline ATTR_ALWAYS_INLINE arm_drw_kernel_t arm_drw_kernel(unsigned width)
     switch (s_jtag_half) {
 #define ARM_DRW_SELECT(mhz, low, high) case low: return width == 36U ? hslink_arm_drw_##mhz##_36 : hslink_arm_drw_##mhz##_35;
         HSLINK_JTAG_SCAN_CLOCKS(ARM_DRW_SELECT)
+#ifdef PROBEX_AKALINK_LITE
+    ARM_DRW_SELECT(30, 6, 6)
+#endif
 #undef ARM_DRW_SELECT
     default:
         return NULL;

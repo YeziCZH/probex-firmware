@@ -319,6 +319,34 @@ hslink_jtag_masks_30:
  * stores the captured word and ACK. The second builds the next TDI stream.
  * A failed ACK discards its staged word and stops before the next frame. */
     .macro arm_drw_tail half, width, mid
+    .if \half == 6
+    /* Five issue slots per half-cycle after each edge. Move the next
+     * load ahead of the second falling edge to hide its latency. */
+    sw a4, HSLINK_TCK_CLEAR(a3)
+    srli a1, a6, 64 - \width
+    andi s6, a7, 7
+    srli a0, a7, 3
+    slli a1, a1, 29
+    or a0, a0, a1
+    sw a4, HSLINK_TCK_SET(a3)
+    sw a0, 0(s1)
+    addi s1, s1, 4
+    lw a7, 0(s0)
+    add s0, s0, s4
+    addi t5, s3, -2
+    sw a4, HSLINK_TCK_CLEAR(a3)
+    slli a0, a7, 6
+    slli t0, a0, 1
+    xor a0, a0, t0
+    xor a0, a0, s5
+    srli a1, a7, 26
+    sw a4, HSLINK_TCK_SET(a3)
+    srli t0, a7, 25
+    xor a1, a1, t0
+    addi s2, s2, -1
+    mv a2, a5
+    nop
+    .else
     sw a4, HSLINK_TCK_CLEAR(a3)
     .if \mid
     srli a7, a7, 59 - \width
@@ -367,6 +395,7 @@ hslink_jtag_masks_30:
     .rept \half - 5
     nop
     .endr
+    .endif
     .endm
 
     .macro arm_drw_end frame
@@ -732,6 +761,10 @@ hslink_jtag_masks_30:
     jtag_dr_entry hslink_arm_jtag_30_36, 6, 36, 0, 1
     jtag_dr_entry hslink_arm_drw_20_35, 9, 35, 1
     jtag_dr_entry hslink_arm_drw_20_36, 9, 36, 1
+#ifdef PROBEX_AKALINK_LITE
+    jtag_dr_entry hslink_arm_drw_30_35, 6, 35, 1, 1
+    jtag_dr_entry hslink_arm_drw_30_36, 6, 36, 1, 1
+#endif
 
     .macro swd_tx_slot low, high, phase
     sw a4, HSLINK_TCK_CLEAR(a3)
@@ -1396,6 +1429,13 @@ hslink_swd_timed_read_20:
     bnez s2, .Lwword\@
     li a3, 1
 .Lwdone\@:
+#ifdef PROBEX_AKALINK_LITE
+    /* Scheduled 8 MHz phases expect SWCLK low on entry, including
+     * the status read and ACK recovery following the batch. */
+    .if \half == 23
+    hslink_fall
+    .endif
+#endif
     sw s2, 0(s0)
     mv a0, a3
     lw s0, 0(sp)
@@ -1408,6 +1448,10 @@ hslink_swd_timed_read_20:
     .size \name, . - \name
     .endm
 
+#ifdef PROBEX_AKALINK_LITE
+    rate_image arm_swd, 23
+    hslink_write_drw hslink_swd_write_words_8, 23, 1
+#endif
     rate_image arm_swd, 18
     hslink_write_drw hslink_swd_write_words_10, 18, 0
     rate_image arm_swd, 15
