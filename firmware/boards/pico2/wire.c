@@ -15,13 +15,17 @@ static bool initialized, driving;
 
 bool probex_board_jtag_clock_supported(uint32_t hz)
 {
-    return hz == 100000 || hz == 500000 ||
-           (hz && hz <= probex_board_info()->jtag_max_clock_hz && hz % 1000000 == 0);
+    if (hz == 100000 || hz == 500000) return true;
+    if (!hz || hz > probex_board_info()->jtag_max_clock_hz || hz % 1000000) return false;
+    return (probex_board_info()->arm_jtag_clock_bitmap_word0 & (1U << (hz / 1000000))) != 0;
 }
 
 bool probex_board_arm_jtag_rate_supported(uint32_t hz) { return probex_board_jtag_clock_supported(hz); }
 bool probex_wire_jtag_prepare(uint32_t hz) { return probex_board_jtag_clock_supported(hz); }
-bool probex_swd_rate_supported(uint32_t hz) { return probex_board_jtag_clock_supported(hz); }
+bool probex_swd_rate_supported(uint32_t hz)
+{
+    return hz <= probex_board_info()->swd_max_clock_hz && probex_board_jtag_clock_supported(hz);
+}
 bool probex_board_swd_prepare_clock(uint32_t hz) { return probex_swd_rate_supported(hz); }
 
 void probex_board_jtag_get_supported_frequency_bitmap(uint32_t words[4])
@@ -42,6 +46,7 @@ static void disconnect(void)
         gpio_init(pin);
         gpio_disable_pulls(pin);
     }
+    if (initialized) hw_clear_bits(&pio0->input_sync_bypass, 1u << TDO);
     active = OFF;
     rate = 0;
 }
@@ -64,7 +69,8 @@ void probex_board_debug_pins_park(void) { probex_board_debug_pins_release(); }
 
 static bool start(enum link link, uint32_t hz)
 {
-    if (!probex_board_jtag_clock_supported(hz) || probex_usb_protocol_reset_pending())
+    if (!(link == SWD ? probex_swd_rate_supported(hz) : probex_board_jtag_clock_supported(hz)) ||
+        probex_usb_protocol_reset_pending())
         return false;
     if (!initialized) {
         pio_sm_claim(pio0, SM);
@@ -94,6 +100,10 @@ static bool start(enum link link, uint32_t hz)
     }
     for (unsigned pin = swd ? MODE : TDI; pin <= (swd ? CLK : TDO); ++pin)
         pio_gpio_init(pio0, pin);
+    /* TDO is synchronous to our TCK. Above 15 MHz the two extra input
+     * synchronizer cycles can move the sample into the preceding bit. */
+    if (!swd && hz > 15000000)
+        hw_set_bits(&pio0->input_sync_bypass, 1u << TDO);
     gpio_pull_up(MODE);
     pio_sm_set_enabled(pio0, SM, true);
     active = link;
@@ -212,7 +222,7 @@ static bool jtag_ready(uint32_t hz)
 
 /* Pipeline complete groups without waiting for a round trip per FIFO word.
  * Limit outstanding responses to four so that RX can never block TX. */
-static bool jtag_shift(const uint8_t *cycles, uint32_t fill, uint8_t *tdo, size_t bits, uint32_t hz)
+static bool __not_in_flash_func(jtag_shift)(const uint8_t *cycles, uint32_t fill, uint8_t *tdo, size_t bits, uint32_t hz)
 {
     if (!jtag_ready(hz)) return false;
     resume_clock();
@@ -220,34 +230,43 @@ static bool jtag_shift(const uint8_t *cycles, uint32_t fill, uint8_t *tdo, size_
         unsigned n = bits > 65536 ? 65536 : bits;
         unsigned groups = (n + 15) / 16;
         pio_sm_put_blocking(pio0, SM, ((n - 1) << 16) | (n & 15));
-        unsigned sent = 0;
-        for (unsigned received = 0; received < groups; ++received) {
-            while (sent < groups && sent - received < 4) {
-                if (cycles) {
-                    unsigned left = n - sent * 16;
-                    unsigned bytes = left >= 16 ? 4 : (left + 3) / 4;
-                    memcpy(&fill, cycles, bytes);
-                    cycles += bytes;
+        /* Prime four groups, then replenish TX as soon as RX has space.
+         * Only the last group can require a short copy or a partial push. */
+        for (unsigned sent = 0; sent < groups; ++sent) {
+            if (cycles) {
+                unsigned left = n - sent * 16;
+                if (left >= 16) {
+                    memcpy(&fill, cycles, 4);
+                    cycles += 4;
+                } else {
+                    memcpy(&fill, cycles, (left + 3) / 4);
                 }
-                pio_sm_put_blocking(pio0, SM, fill);
-                ++sent;
             }
-            unsigned width = n - received * 16;
-            if (width > 16) width = 16;
-            uint32_t result = pio_sm_get_blocking(pio0, SM) >> (32 - width);
-            if (!jtag_ready(hz)) {
+            pio_sm_put_blocking(pio0, SM, fill);
+            if (sent < 3) continue;
+            uint32_t result = pio_sm_get_blocking(pio0, SM);
+            if (tdo) {
+                *tdo++ = (uint8_t)(result >> 16);
+                *tdo++ = (uint8_t)(result >> 24);
+            }
+            /* A USB reset disconnects the pads immediately in the ISR. */
+            if (active == OFF || ((sent & 15) == 15 && probex_usb_protocol_reset_pending())) {
                 pio_sm_set_enabled(pio0, SM, false);
                 return false;
             }
+        }
+        for (unsigned left = groups < 3 ? groups : 3; left; --left) {
+            unsigned width = left == 1 && (n & 15) ? (n & 15) : 16;
+            uint32_t result = pio_sm_get_blocking(pio0, SM) >> (32 - width);
             if (tdo) {
-                unsigned bytes = (width + 7) / 8;
-                memcpy(tdo, &result, bytes);
-                tdo += bytes;
+                *tdo++ = (uint8_t)result;
+                if (width > 8) *tdo++ = (uint8_t)(result >> 8);
             }
         }
+        if (!jtag_ready(hz)) return false;
         bits -= n;
     }
-    return jtag_ready(hz);
+    return true;
 }
 
 bool probex_board_jtag_execute(const uint8_t *cycles, uint8_t *tdo, size_t bits,

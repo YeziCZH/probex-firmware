@@ -9,6 +9,7 @@ import time
 import usb.core
 import usb.util
 
+JTAG_MHZ = (*range(1, 13), 15, 20, 25, 30)
 HEADER = struct.Struct("<BBHHBB")
 
 
@@ -81,7 +82,7 @@ def loopback(dev):
             expected[bit // 8] |= tdi << (bit % 8)
         vectors.append((struct.pack("<BH", 0, bits) + symbols, struct.pack("<H", bits) + expected))
     try:
-        for hz in (100000, 500000, *(mhz * 1000000 for mhz in range(1, 13))):
+        for hz in (100000, 500000, *(mhz * 1000000 for mhz in JTAG_MHZ)):
             config = request(dev, tag, 0x21, struct.pack("<II", 1, hz))
             tag += 1
             if config[0] != 1 or int.from_bytes(config[8:], "little") != hz:
@@ -101,10 +102,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     tests = parser.add_mutually_exclusive_group()
     tests.add_argument("--wave", choices=["swd", "jtag"], help="two seconds of clock bursts, no target")
-    parser.add_argument("--mhz", type=int, choices=range(1, 13), default=10)
+    parser.add_argument("--mhz", type=int, choices=JTAG_MHZ, default=10)
     tests.add_argument("--loopback", action="store_true",
                         help="requires GP2 wired to GP5 with no target connected")
     args = parser.parse_args()
+    if args.wave == "swd" and args.mhz > 12:
+        parser.error("SWD supports up to 12 MHz")
     probes = [d for d in usb.core.find(find_all=True, idVendor=0x34B7, idProduct=0x8003)
               if d.product == "ProbeX Pico 2" and (d.serial_number or "").startswith("PXP2-")]
     if len(probes) != 1:

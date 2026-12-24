@@ -19,15 +19,18 @@ bitloop:
 ; in Y. Keep the clock low while blocked on the next header.
 .program jtag
 .side_set 1
-.wrap_target
 header:
     out x, 16         side 0
     out y, 16         side 0
-bitloop:
+.wrap_target
     out pins, 2       side 0 [1]
+    jmp y-- more      side 1
     in pins, 1        side 1
-    jmp y-- bitloop   side 1
     jmp !x header     side 0
     out null, 32      side 0
     push block        side 0
+    jmp header        side 0
+more:
+    ; Sample one SM cycle after the rising edge, including the last bit.
+    in pins, 1        side 1
 .wrap
