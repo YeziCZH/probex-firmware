@@ -218,7 +218,7 @@ bool swd_wire_phase(unsigned period, unsigned clocks, bool drive, uint32_t tx,
     return true;
 }
 
-bool probex_swd_sequence(unsigned bits, bool drive, uint64_t tx, uint64_t *rx)
+bool __not_in_flash_func(probex_swd_sequence)(unsigned bits, bool drive, uint64_t tx, uint64_t *rx)
 {
     return swd_shift(bits, drive, tx, drive ? NULL : rx);
 }

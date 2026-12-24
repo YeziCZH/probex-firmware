@@ -552,6 +552,9 @@ static probex_status_t handle_arm_swj_pins(const probex_session_t *session, cons
     return status;
 }
 
+#ifdef PROBEX_DAP_BATCH_RAMFUNC
+PROBEX_DAP_BATCH_RAMFUNC
+#endif
 static probex_status_t handle_execute_dap_batch(const probex_session_t *session, const tunnel_frame_t *request,
                                                tunnel_reply_t *reply)
 {
