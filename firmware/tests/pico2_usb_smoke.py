@@ -1,39 +1,110 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: BSD-3-Clause
 """Run against one idle ProbeX Pico 2. HELLO starts a fresh debug session."""
+import argparse
+import random
 import struct
+import time
+
 import usb.core
 import usb.util
 
 HEADER = struct.Struct("<BBHHBB")
 
 
-def control(dev, tag, opcode, body=b"", status=0):
-    packet = HEADER.pack(0, 0, tag, len(body), opcode, 0) + body
+def request(dev, tag, opcode, body=b"", status=0, tunnel=0):
+    packet = HEADER.pack(tunnel, 0, tag, len(body), opcode, 0) + body
     if dev.write(0x02, packet, timeout=1500) != len(packet):
         raise RuntimeError("short OUT transfer")
     reply = bytes(dev.read(0x81, 8192, timeout=1500))
-    expected = (0, 5 if status else 1, tag, len(reply) - HEADER.size, opcode, status)
+    expected = (tunnel, 5 if status else 1, tag, len(reply) - HEADER.size, opcode, status)
     if HEADER.unpack_from(reply) != expected:
         raise RuntimeError(f"unexpected response for tag {tag}: {reply.hex()}")
     return reply[HEADER.size:]
 
 
 def smoke(dev):
-    hello = control(dev, 1, 1, struct.pack("<BBBH", 2, 2, 0, 8180))
+    hello = request(dev, 1, 1, struct.pack("<BBBH", 2, 2, 0, 8180))
     if len(hello) != 13 or hello[0] != 2 or int.from_bytes(hello[9:], "little") != 1000000:
         raise RuntimeError("unexpected protocol version or timer")
     # GET_FIRMWARE_INFO takes no arguments. Intentionally invalid requests
     # must receive LENGTH_MISMATCH even without a terminating OUT short packet.
     for tag, size in enumerate((64, 128, 129), 2):
-        control(dev, tag, 0x0B, bytes(size - HEADER.size), status=9)
-    info = control(dev, 5, 0x0B)
+        request(dev, tag, 0x0B, bytes(size - HEADER.size), status=9)
+    info = request(dev, 5, 0x0B)
     if info[:2] != bytes([1, 7]) or len(info) != 5 + sum(info[2:5]):
         raise RuntimeError("unexpected Pico 2 firmware profile")
     print(dev.serial_number, info[5:5 + info[2]].decode(), "USB smoke passed")
 
 
+def waveform(dev, mode, mhz):
+    """Generate repeatable bursts for an external logic analyzer."""
+    hz = mhz * 1000000
+    tag = 7
+    try:
+        if mode == "jtag":
+            request(dev, 6, 0x21, struct.pack("<II", 1, hz))
+            # Hold TMS high and toggle TDI on every clock.
+            packet = struct.pack("<BH", 0, 8192) + bytes([0xEE]) * 2048
+            tunnel, opcode, bits = 2, 2, 8192
+        else:
+            # Eight 64-bit SWJ_OUT records, no target attached.
+            record = struct.pack("<BBBQ", 1, 9, 64, 0xAAAAAAAAAAAAAAAA)
+            packet = struct.pack("<IBBH", hz, 3, 0, 8) + record * 8
+            tunnel, opcode, bits = 3, 11, 512
+        start = time.monotonic()
+        while time.monotonic() - start < 2:
+            reply = request(dev, tag, opcode, packet, tunnel=tunnel)
+            tag += 1
+            if mode == "jtag" and (len(reply) != 1026 or reply[:2] != b"\x00\x20"):
+                raise RuntimeError("incomplete JTAG scan")
+            if mode == "swd" and reply[:4] != b"\x08\x00\xff\xff":
+                raise RuntimeError(f"SWJ sequence failed: {reply.hex()}")
+        elapsed = time.monotonic() - start
+        print(f"{mode} {mhz} MHz, {tag - 7} bursts, "
+              f"{(tag - 7) * bits / elapsed / 1e6:.3f} Mbit/s including USB round trips")
+    finally:
+        request(dev, tag + 1, 1, struct.pack("<BBBH", 2, 2, 0, 8180))
+
+
+def loopback(dev):
+    """TDI connected to TDO, no target attached. Verify every returned bit."""
+    rng = random.Random(2350)
+    tag = 6
+    sizes = (1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 8192, 32703, 32704)
+    vectors = []
+    for bits in sizes:
+        symbols = rng.randbytes((bits + 3) // 4)
+        expected = bytearray((bits + 7) // 8)
+        for bit in range(bits):
+            tdi = (symbols[bit // 4] >> (2 * (bit % 4))) & 1
+            expected[bit // 8] |= tdi << (bit % 8)
+        vectors.append((struct.pack("<BH", 0, bits) + symbols, struct.pack("<H", bits) + expected))
+    try:
+        for hz in (100000, 500000, *(mhz * 1000000 for mhz in range(1, 13))):
+            config = request(dev, tag, 0x21, struct.pack("<II", 1, hz))
+            tag += 1
+            if config[0] != 1 or int.from_bytes(config[8:], "little") != hz:
+                raise RuntimeError(f"JTAG configuration mismatch at {hz} Hz")
+            for packet, expected in vectors:
+                data = request(dev, tag, 2, packet, tunnel=2)
+                tag += 1
+                if data != expected:
+                    bits = int.from_bytes(expected[:2], "little")
+                    raise RuntimeError(f"TDI/TDO mismatch at {hz} Hz, {bits} bits")
+            print(f"{hz} Hz: {sum(sizes)} JTAG loopback bits passed")
+    finally:
+        request(dev, tag + 1, 1, struct.pack("<BBBH", 2, 2, 0, 8180))
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    tests = parser.add_mutually_exclusive_group()
+    tests.add_argument("--wave", choices=["swd", "jtag"], help="two seconds of clock bursts, no target")
+    parser.add_argument("--mhz", type=int, choices=range(1, 13), default=10)
+    tests.add_argument("--loopback", action="store_true",
+                        help="requires GP2 wired to GP5 with no target connected")
+    args = parser.parse_args()
     probes = [d for d in usb.core.find(find_all=True, idVendor=0x34B7, idProduct=0x8003)
               if d.product == "ProbeX Pico 2" and (d.serial_number or "").startswith("PXP2-")]
     if len(probes) != 1:
@@ -42,5 +113,9 @@ if __name__ == "__main__":
     try:
         usb.util.claim_interface(device, 0)
         smoke(device)
+        if args.loopback:
+            loopback(device)
+        elif args.wave:
+            waveform(device, args.wave, args.mhz)
     finally:
         usb.util.dispose_resources(device)

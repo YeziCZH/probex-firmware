@@ -14,15 +14,20 @@ bitloop:
     push block        side 0
 .wrap
 
+; Automatic pull every 16 symbols and push every 16 TDO bits. The header
+; supplies a partial-word flag in X and the total clock count minus one
+; in Y. Keep the clock low while blocked on the next header.
 .program jtag
 .side_set 1
 .wrap_target
-    pull block        side 0
-    out x, 32         side 0
-    pull block        side 0
+header:
+    out x, 16         side 0
+    out y, 16         side 0
 bitloop:
     out pins, 2       side 0 [1]
     in pins, 1        side 1
-    jmp x-- bitloop   side 1
+    jmp y-- bitloop   side 1
+    jmp !x header     side 0
+    out null, 32      side 0
     push block        side 0
 .wrap

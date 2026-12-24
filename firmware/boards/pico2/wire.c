@@ -79,8 +79,8 @@ static bool start(enum link link, uint32_t hz)
     sm_config_set_sideset_pins(&cfg, CLK);
     sm_config_set_out_pins(&cfg, swd ? MODE : TDI, swd ? 1 : 2);
     sm_config_set_in_pins(&cfg, swd ? MODE : TDO);
-    sm_config_set_in_shift(&cfg, true, false, 32);
-    sm_config_set_out_shift(&cfg, true, false, 32);
+    sm_config_set_in_shift(&cfg, true, !swd, swd ? 32 : 16);
+    sm_config_set_out_shift(&cfg, true, !swd, 32);
     sm_config_set_clkdiv(&cfg, (float)probex_board_info()->cpu_clock_hz / (4 * hz));
     if (pio_sm_init(pio0, SM, swd ? swd_offset : jtag_offset, &cfg) != PICO_OK)
         return false;
@@ -143,11 +143,16 @@ bool probex_board_swj_pins(bool jtag, uint8_t output, uint8_t select, uint8_t *s
     return true;
 }
 
-static uint32_t shift(unsigned count, uint32_t data)
+static void resume_clock(void)
 {
     gpio_set_outover(CLK, GPIO_OVERRIDE_NORMAL);
     gpio_set_outover(MODE, GPIO_OVERRIDE_NORMAL);
     if (active != SWD) gpio_set_outover(TDI, GPIO_OVERRIDE_NORMAL);
+}
+
+static uint32_t swd_shift(unsigned count, uint32_t data)
+{
+    resume_clock();
     pio_sm_put_blocking(pio0, SM, count - 1);
     pio_sm_put_blocking(pio0, SM, data);
     return pio_sm_get_blocking(pio0, SM) >> (32 - count);
@@ -159,9 +164,9 @@ bool swd_wire_phase(unsigned period, unsigned clocks, bool drive, uint32_t tx,
     if (active != SWD || !period || !clocks || clocks > 64 || probex_usb_protocol_reset_pending())
         return false;
     direction(drive);
-    uint64_t raw = shift(clocks > 32 ? 32 : clocks, tx);
+    uint64_t raw = swd_shift(clocks > 32 ? 32 : clocks, tx);
     if (clocks > 32) {
-        raw |= (uint64_t)shift(clocks - 32, drive ? __builtin_parity(tx) : 0) << 32;
+        raw |= (uint64_t)swd_shift(clocks - 32, drive ? __builtin_parity(tx) : 0) << 32;
         if (prefix) *prefix = (uint32_t)raw & 3;
         raw >>= clocks - 32;
     }
@@ -205,46 +210,67 @@ static bool jtag_ready(uint32_t hz)
     return (active == ARM_JTAG || active == JTAG) && rate == hz && !probex_usb_protocol_reset_pending();
 }
 
-bool probex_board_jtag_execute(const uint8_t *cycles, uint8_t *tdo, size_t bits,
-                               uint32_t half, uint32_t hz)
+/* Pipeline complete groups without waiting for a round trip per FIFO word.
+ * Limit outstanding responses to four so that RX can never block TX. */
+static bool jtag_shift(const uint8_t *cycles, uint32_t fill, uint8_t *tdo, size_t bits, uint32_t hz)
 {
-    (void)half;
-    if (!cycles || !bits) return false;
+    if (!jtag_ready(hz)) return false;
+    resume_clock();
     while (bits) {
-        if (!jtag_ready(hz)) return false;
-        unsigned n = bits > 16 ? 16 : bits;
-        uint32_t symbols = 0;
-        memcpy(&symbols, cycles, (n + 3) / 4);
-        uint32_t result = shift(n, symbols);
-        if (tdo) {
-            memcpy(tdo, &result, (n + 7) / 8);
-            tdo += (n + 7) / 8;
+        unsigned n = bits > 65536 ? 65536 : bits;
+        unsigned groups = (n + 15) / 16;
+        pio_sm_put_blocking(pio0, SM, ((n - 1) << 16) | (n & 15));
+        unsigned sent = 0;
+        for (unsigned received = 0; received < groups; ++received) {
+            while (sent < groups && sent - received < 4) {
+                if (cycles) {
+                    unsigned left = n - sent * 16;
+                    unsigned bytes = left >= 16 ? 4 : (left + 3) / 4;
+                    memcpy(&fill, cycles, bytes);
+                    cycles += bytes;
+                }
+                pio_sm_put_blocking(pio0, SM, fill);
+                ++sent;
+            }
+            unsigned width = n - received * 16;
+            if (width > 16) width = 16;
+            uint32_t result = pio_sm_get_blocking(pio0, SM) >> (32 - width);
+            if (!jtag_ready(hz)) {
+                pio_sm_set_enabled(pio0, SM, false);
+                return false;
+            }
+            if (tdo) {
+                unsigned bytes = (width + 7) / 8;
+                memcpy(tdo, &result, bytes);
+                tdo += bytes;
+            }
         }
-        cycles += (n + 3) / 4;
         bits -= n;
     }
     return jtag_ready(hz);
 }
 
+bool probex_board_jtag_execute(const uint8_t *cycles, uint8_t *tdo, size_t bits,
+                               uint32_t half, uint32_t hz)
+{
+    (void)half;
+    return cycles && bits && jtag_shift(cycles, 0, tdo, bits, hz);
+}
+
 bool probex_board_jtag_repeat(bool tms, bool tdi, size_t count, uint32_t half, uint32_t hz)
 {
     (void)half;
-    uint32_t symbols = (tdi | (tms << 1)) * 0x55555555U;
-    while (count) {
-        if (!jtag_ready(hz)) return false;
-        unsigned n = count > 16 ? 16 : count;
-        shift(n, symbols);
-        count -= n;
-    }
-    return jtag_ready(hz);
+    return jtag_shift(NULL, (tdi | (tms << 1)) * 0x55555555U, NULL, count, hz);
 }
 
 bool probex_board_jtag_clock_sample(bool tms, bool tdi, uint32_t half, uint32_t hz, bool *tdo)
 {
     (void)half;
     if (!tdo || !jtag_ready(hz)) return false;
-    *tdo = shift(1, tdi | (tms << 1));
-    return jtag_ready(hz);
+    uint8_t sample;
+    if (!jtag_shift(NULL, tdi | (tms << 1), &sample, 1, hz)) return false;
+    *tdo = sample != 0;
+    return true;
 }
 
 /* Run-Test/Idle -> Shift-DR, exit on the last payload bit, Update-DR -> Idle. */

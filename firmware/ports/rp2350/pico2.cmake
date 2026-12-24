@@ -26,7 +26,7 @@ set(TOOLCHAIN_VARIANT arm-none-eabi)
 set(HPM_BUILD_TYPE flash_uf2)
 set(lite_uf2_address 0x10000000)
 set(probex_debug_scan_backend pio)
-set(probex_build_jtag_max_hz 5000000)
+set(probex_build_jtag_max_hz 12000000)
 set(probex_build_cjtag_max_hz 0)
 configure_file(cmake/probex_build_info.h.in generated/probex_build_info.h @ONLY)
 
