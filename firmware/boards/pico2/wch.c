@@ -35,22 +35,29 @@ static probex_status_t start(uint32_t hz, bool sdi)
 {
     if (rate) return PROBER_STATUS_RESOURCE_CONFLICT;
     probex_board_debug_pins_release();
-    const pio_program_t *program = sdi ? &wch_sdi_program : &wch_rvswd_program;
+    const bool late = !sdi && hz >= SAMPLE_LATE_MIN_HZ;
+    const pio_program_t *program = sdi ? &wch_sdi_program :
+                                   late ? &wch_rvswd_late_program :
+                                   hz <= SAMPLE_EARLY_MAX_HZ ? &wch_rvswd_early_program :
+                                   &wch_rvswd_program;
     if (loaded != program) {
         if (loaded) pio_remove_program(pio2, loaded, offset);
         else pio_sm_claim(pio2, SM);
         offset = pio_add_program(pio2, program);
         loaded = program;
     }
-    pio_sm_config cfg = sdi ? wch_sdi_program_get_default_config(offset)
-                            : wch_rvswd_program_get_default_config(offset);
+    // All four programs wrap over the full image. SDI side-sets OE,
+    // while the RVSWD variants side-set the clock.
+    pio_sm_config cfg = pio_get_default_sm_config();
+    sm_config_set_wrap(&cfg, offset, offset + program->length - 1U);
+    sm_config_set_sideset(&cfg, 1, false, sdi);
     sm_config_set_sideset_pins(&cfg, sdi ? MODE : CLK);
     sm_config_set_in_pins(&cfg, MODE);
     sm_config_set_out_pins(&cfg, MODE, 1);
     sm_config_set_set_pins(&cfg, MODE, 1);
     sm_config_set_in_shift(&cfg, false, true, 32);
     sm_config_set_out_shift(&cfg, true, true, 32);
-    sm_config_set_clkdiv(&cfg, (float)probex_board_info()->cpu_clock_hz / ((sdi ? 8 : 4) * hz));
+    sm_config_set_clkdiv(&cfg, (float)probex_board_info()->cpu_clock_hz / ((sdi ? 8 : late ? 5 : 4) * hz));
     if (pio_sm_init(pio2, SM, offset, &cfg) != PICO_OK) return PROBER_STATUS_UNAVAILABLE;
     const uint32_t mask = (1u << MODE) | (1u << CLK);
     pio_sm_set_pins_with_mask(pio2, SM, sdi ? 0 : mask, mask);
@@ -187,7 +194,7 @@ probex_status_t probex_wch_rvswd_start(uint32_t hz, bool narrow_reply)
 
 void probex_wch_rvswd_stop(void)
 {
-    if (rate && loaded == &wch_rvswd_program) probex_board_debug_pins_release();
+    if (rate && loaded != &wch_sdi_program) probex_board_debug_pins_release();
 }
 
 // A completed frame has consumed the STOP descriptor, leaving the four
@@ -252,14 +259,14 @@ static inline __attribute__((always_inline)) probex_status_t rv_frame(
 probex_status_t __not_in_flash_func(probex_wch_rvswd_pio_short)(
     uint8_t header, uint32_t data, bool early, wch_rvswd_capture_t *capture)
 {
-    if (!rate || loaded != &wch_rvswd_program) return PROBER_STATUS_NOT_CONFIGURED;
+    if (!rate || loaded == &wch_sdi_program) return PROBER_STATUS_NOT_CONFIGURED;
     return rv_frame(header, data, early, capture);
 }
 
 probex_status_t __not_in_flash_func(probex_wch_rvswd_pio_batch)(
     uint8_t header, bool early, bool pullup, wch_rvswd_batch_t *batch)
 {
-    if (!rate || loaded != &wch_rvswd_program) return PROBER_STATUS_NOT_CONFIGURED;
+    if (!rate || loaded == &wch_sdi_program) return PROBER_STATUS_NOT_CONFIGURED;
     const uint8_t *write = batch->write;
     uint8_t *read = batch->read;
     const size_t count = batch->words;

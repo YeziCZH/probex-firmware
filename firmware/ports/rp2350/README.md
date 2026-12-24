@@ -60,7 +60,17 @@ cmake --build firmware/build/pico2
 
 SWD 板内测试在 10、12、15、20、25、30 MHz 各进行 32,768 次模拟读取和 32 位输出回采，均无错误。另测了 1 至 64 位序列、错误奇偶校验、WAIT 和 FAULT。SRAM 测试程序在接收阶段将 GP3 输出切到 PIO1 生成应答，由 PIO0 采样并检查方向状态。两者共用系统时钟，未验证外部目标的总线交接和 DPIDR 读取。
 
-SWD 在 100 kHz 至 6 MHz 档用产生 SWCLK 上升沿的同一条 PIO 指令采样，避免错过 STM32F103 的应答。Arm JTAG 在 25 和 30 MHz 档用产生 TCK 下降沿的指令采样 TDO，延长目标输出的建立时间。其余 JTAG 档位和 7 MHz 及以上的 SWD 在上升沿后一个 PIO 周期采样。20、25、30 MHz 档对相应输入（GP3 SWDIO 或 GP5 TDO）旁路 PIO 输入同步器，要求数据满足同步采样时序。短接回环通过只表明当前板卡与连线在测试条件下能正确传输。外部目标的输出延迟、布线和负载会影响最高可靠频率。
+SWD 在 100 kHz 至 6 MHz 档用产生 SWCLK 上升沿的同一条 PIO 指令采样，避免错过 STM32F103 的应答。Arm JTAG 在 25 和 30 MHz 档用产生 TCK 下降沿的指令采样 TDO，延长目标输出的建立时间。其余四线 JTAG 档位和 7 MHz 及以上的 SWD 在上升沿后一个 PIO 周期采样。20、25、30 MHz 档对相应输入（GP3 SWDIO 或 GP5 TDO）旁路 PIO 输入同步器，要求数据满足同步采样时序。短接回环通过只表明当前板卡与连线在测试条件下能正确传输。外部目标的输出延迟、布线和负载会影响最高可靠频率。
+
+OScan1 仅在 TDO 拍采样。RVSWD 的普通应答与窄应答分别保持各自的低电平宽度，换向等待至少 300 ns，状态等待至少 1.5 µs。下表中的周期指状态机周期，频率仅限各自支持的档位。
+
+| 时钟 | 每个物理时钟的 PIO 周期数 | OScan1 TDO 和 RVSWD 普通应答 | RVSWD 窄应答 |
+|---|---:|---|---|
+| 至 6 MHz | 4 | 上升沿 | 上升沿 |
+| 高于 6 MHz 至 20 MHz | 4 | 上升沿后 1 周期 | 上升沿后 2 周期 |
+| 25、30 MHz | 5 | 上升沿后 2 周期 | 上升沿后 4 周期 |
+
+25、30 MHz 连续段在下降沿采样。RVSWD 各阶段的最后一位保持相同采样偏移并延长高电平，避免额外时钟。可在构建后运行 `python3 firmware/tests/pico2_pio_sampling_test.py firmware/build/pico2/pioasm/pioasm` 检查汇编后的周期、方向和采样位置。检查假定 FIFO 不阻塞，外部目标时序仍需实测。
 
 接入支持 30 MHz 的 SWD 目标后，可用 `python3 firmware/tests/pico2_usb_smoke.py --swd-target` 正反向遍历 18 档并核对 DPIDR。连接 STM32F103ZE 后也可用 `--f103-jtag` 通过 Arm JTAG-DP 核对 IDCODE 和 CPUID。这两项检查均不写目标内存。
 

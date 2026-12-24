@@ -97,9 +97,9 @@ static bool start(enum link link, uint32_t hz)
                             : jtag_program_get_default_config(jtag_offset);
     // A quarter-period delay misses the STM32F103 SWDIO window at low
     // rates. Keep the delayed sample at high rates for input setup time.
-    if (swd && hz <= 6000000U)
+    if (swd && hz <= SAMPLE_EARLY_MAX_HZ)
         sm_config_set_wrap(&cfg, swd_offset + swd_offset_early, swd_offset + swd_offset_count);
-    bool late = link == ARM_JTAG && hz >= 25000000U;
+    bool late = link == ARM_JTAG && hz >= SAMPLE_LATE_MIN_HZ;
     if (late)
         sm_config_set_wrap(&cfg, jtag_offset + jtag_offset_late, jtag_offset + jtag_offset_count);
     sm_config_set_sideset_pins(&cfg, CLK);

@@ -7,7 +7,7 @@
 #include "scan_dr.h"
 
 static unsigned offset;
-static bool initialized;
+static const pio_program_t *loaded;
 static volatile uint32_t rate;
 static volatile bool online;
 
@@ -25,7 +25,7 @@ void pico2_cjtag_disconnect(void)
     // An IRQ detaches the pins but must let a foreground FIFO read finish.
     rate = 0;
     online = false;
-    if (initialized) hw_clear_bits(&pio1->input_sync_bypass, 1u << MODE);
+    if (loaded) hw_clear_bits(&pio1->input_sync_bypass, 1u << MODE);
 }
 
 void cjtag_gpio_release(void)
@@ -46,19 +46,29 @@ bool cjtag_gpio_acquire(uint32_t hz)
     if (!probex_board_jtag_clock_supported(hz) || hz > probex_board_info()->cjtag_max_clock_hz)
         return false;
     probex_board_debug_pins_release();
-    if (!initialized) {
-        pio_sm_claim(pio1, SM);
-        offset = pio_add_program(pio1, &oscan1_program);
-        initialized = true;
+    const bool late = hz >= SAMPLE_LATE_MIN_HZ;
+    const pio_program_t *program = late ? &oscan1_late_program : &oscan1_program;
+    if (loaded != program) {
+        if (loaded) {
+            pio_sm_set_enabled(pio1, SM, false);
+            pio_remove_program(pio1, loaded, offset);
+        } else {
+            pio_sm_claim(pio1, SM);
+        }
+        offset = pio_add_program(pio1, program);
+        loaded = program;
     }
-    pio_sm_config cfg = oscan1_program_get_default_config(offset);
+    pio_sm_config cfg = late ? oscan1_late_program_get_default_config(offset)
+                             : oscan1_program_get_default_config(offset);
+    if (hz <= SAMPLE_EARLY_MAX_HZ)
+        sm_config_set_wrap(&cfg, offset + oscan1_offset_early, offset + oscan1_offset_release);
     sm_config_set_sideset_pins(&cfg, CLK);
     sm_config_set_out_pins(&cfg, MODE, 1);
     sm_config_set_set_pins(&cfg, MODE, 1);
     sm_config_set_in_pins(&cfg, MODE);
     sm_config_set_in_shift(&cfg, true, true, 16);
     sm_config_set_out_shift(&cfg, true, true, 32);
-    sm_config_set_clkdiv(&cfg, (float)probex_board_info()->cpu_clock_hz / (4 * hz));
+    sm_config_set_clkdiv(&cfg, (float)probex_board_info()->cpu_clock_hz / ((late ? 5 : 4) * hz));
     if (pio_sm_init(pio1, SM, offset, &cfg) != PICO_OK) return false;
     const unsigned mask = (1u << CLK) | (1u << MODE);
     pio_sm_set_pins_with_mask(pio1, SM, 0, mask);

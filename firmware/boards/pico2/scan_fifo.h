@@ -5,6 +5,8 @@
 #include <string.h>
 
 enum { MODE = 3, CLK = 4, SM = 0 };
+// SWD uses the early threshold only, ARM JTAG the late one only.
+enum { SAMPLE_EARLY_MAX_HZ = 6000000U, SAMPLE_LATE_MIN_HZ = 25000000U };
 void pico2_cjtag_disconnect(void);
 void pico2_wch_disconnect(void);
 

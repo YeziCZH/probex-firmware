@@ -18,7 +18,8 @@ typedef struct {
 
 static inline void rv_prepare(rv_encoder_t *enc, unsigned hz, bool narrow)
 {
-    // Six PIO cycles per delay iteration, 300 ns turnaround and 1.5 us status.
+    // Each hold iteration lasts 6/4 or 8/5 bit periods.
+    // Round up to preserve the 300 ns turnaround and 1.5 us status waits.
     enc->turn = ((hz - 1) / 5000000) << 6;
     enc->narrow = narrow << 13;
     enc->status = 3u | (((hz - 1) / 1000000) << 6) | enc->narrow;
