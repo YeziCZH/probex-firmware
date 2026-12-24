@@ -4,6 +4,8 @@
 
 ProbeX 的 [USB 协议](docs/ProbeX-Protocol.zh-CN.md)定义主机和调试探针之间的通信方式。可移植的 C11 内核负责会话、命令分派和目标访问。移植到其他 MCU 时，从[移植模板](ports/template/README.md)开始，实现平台接口、USB 驱动和板级引脚控制。
 
+Raspberry Pi Pico 2（RP2350）实验移植的构建、接线和 USB 检查见 [Pico 2 指南](ports/rp2350/README.md)。
+
 下文介绍当前 HPM53xx 参考移植的接线、调试能力和固件安装。各板型支持的通道不同，主机应在连接时查询。
 
 ---

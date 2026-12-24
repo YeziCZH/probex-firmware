@@ -4,6 +4,8 @@
 
 The [ProbeX USB protocol](docs/ProbeX-Protocol.md) defines how hosts communicate with debug probes. A portable C11 core handles sessions, command dispatch and target access. To bring it to another MCU, start with the [porting template](ports/template/README.md) and implement the platform, USB and board interfaces.
 
+Raspberry Pi Pico 2 users can find the experimental RP2350 build, wiring and USB checks in the [Pico 2 guide](ports/rp2350/README.md).
+
 This guide covers wiring, features and installation for the HPM53xx reference port. Available tunnels vary by board. Discover them at connection time.
 
 ---

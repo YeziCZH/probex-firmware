@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include "board_hal.h"
+#include "jtag_gpio.h"
+#include "probex_usb.h"
+#include "scan.pio.h"
+#include "swd_wire.h"
+#include <string.h>
+
+enum { TDI = 2, MODE = 3, CLK = 4, TDO = 5, SM = 0 };
+enum link { OFF, SWD, JTAG, ARM_JTAG };
+static volatile enum link active;
+static unsigned swd_offset, jtag_offset;
+static volatile unsigned rate;
+static bool initialized, driving;
+
+bool probex_board_jtag_clock_supported(uint32_t hz)
+{
+    return hz == 100000 || hz == 500000 ||
+           (hz && hz <= probex_board_info()->jtag_max_clock_hz && hz % 1000000 == 0);
+}
+
+bool probex_board_arm_jtag_rate_supported(uint32_t hz) { return probex_board_jtag_clock_supported(hz); }
+bool probex_wire_jtag_prepare(uint32_t hz) { return probex_board_jtag_clock_supported(hz); }
+bool probex_swd_rate_supported(uint32_t hz) { return probex_board_jtag_clock_supported(hz); }
+bool probex_board_swd_prepare_clock(uint32_t hz) { return probex_swd_rate_supported(hz); }
+
+void probex_board_jtag_get_supported_frequency_bitmap(uint32_t words[4])
+{
+    words[0] = probex_board_info()->arm_jtag_clock_bitmap_word0;
+    words[1] = words[2] = 0;
+    words[3] = probex_board_info()->arm_jtag_clock_bitmap_word3;
+}
+
+uint32_t probex_board_jtag_half_period_cycles(uint32_t hz)
+{
+    return hz ? probex_board_info()->cpu_clock_hz / hz / 2 : 0;
+}
+
+static void disconnect(void)
+{
+    for (unsigned pin = TDI; pin <= TDO; ++pin) {
+        gpio_init(pin);
+        gpio_disable_pulls(pin);
+    }
+    active = OFF;
+    rate = 0;
+}
+
+void probex_board_debug_pins_release(void)
+{
+    disconnect();
+    if (initialized) pio_sm_set_enabled(pio0, SM, false);
+}
+
+void probex_board_debug_pins_emergency_disable(void)
+{
+    /* IRQ: disconnect pads immediately but let a foreground FIFO wait finish. */
+    disconnect();
+    probex_board_target_reset_release();
+}
+
+void probex_board_debug_pins_clear_park(void) {} /* No retained lease. */
+void probex_board_debug_pins_park(void) { probex_board_debug_pins_release(); }
+
+static bool start(enum link link, uint32_t hz)
+{
+    if (!probex_board_jtag_clock_supported(hz) || probex_usb_protocol_reset_pending())
+        return false;
+    if (!initialized) {
+        pio_sm_claim(pio0, SM);
+        swd_offset = pio_add_program(pio0, &swd_program);
+        jtag_offset = pio_add_program(pio0, &jtag_program);
+        initialized = true;
+    }
+    probex_board_debug_pins_release();
+    bool swd = link == SWD;
+    pio_sm_config cfg = swd ? swd_program_get_default_config(swd_offset)
+                            : jtag_program_get_default_config(jtag_offset);
+    sm_config_set_sideset_pins(&cfg, CLK);
+    sm_config_set_out_pins(&cfg, swd ? MODE : TDI, swd ? 1 : 2);
+    sm_config_set_in_pins(&cfg, swd ? MODE : TDO);
+    sm_config_set_in_shift(&cfg, true, false, 32);
+    sm_config_set_out_shift(&cfg, true, false, 32);
+    sm_config_set_clkdiv(&cfg, (float)probex_board_info()->cpu_clock_hz / (4 * hz));
+    if (pio_sm_init(pio0, SM, swd ? swd_offset : jtag_offset, &cfg) != PICO_OK)
+        return false;
+    const unsigned mask = (1u << TDI) | (1u << MODE) | (1u << CLK);
+    pio_sm_set_pins_with_mask(pio0, SM, 0, mask);
+    pio_sm_set_pindirs_with_mask(pio0, SM, swd ? (1u << CLK) : mask, mask);
+    uint32_t irq = save_and_disable_interrupts();
+    if (probex_usb_protocol_reset_pending()) {
+        restore_interrupts(irq);
+        return false;
+    }
+    for (unsigned pin = swd ? MODE : TDI; pin <= (swd ? CLK : TDO); ++pin)
+        pio_gpio_init(pio0, pin);
+    gpio_pull_up(MODE);
+    pio_sm_set_enabled(pio0, SM, true);
+    active = link;
+    driving = !swd;
+    rate = hz;
+    restore_interrupts(irq);
+    return true;
+}
+
+bool probex_board_debug_pins_acquire(uint32_t hz) { return start(JTAG, hz); }
+bool probex_wire_arm_jtag_start(uint32_t hz) { return start(ARM_JTAG, hz); }
+bool probex_wire_arm_jtag_active(void) { return active == ARM_JTAG; }
+void probex_wire_arm_jtag_stop(void) { if (active == ARM_JTAG) probex_board_debug_pins_release(); }
+bool probex_swd_start(uint32_t hz) { return start(SWD, hz); }
+bool probex_swd_start_sequence(uint32_t hz) { return start(SWD, hz); }
+void probex_swd_stop(void) { if (active == SWD) probex_board_debug_pins_release(); }
+
+static void direction(bool drive)
+{
+    if (drive != driving) {
+        pio_sm_set_consecutive_pindirs(pio0, SM, MODE, 1, drive);
+        driving = drive;
+    }
+}
+
+/* Static SWJ operations override the stalled SM, preserving unselected pins. */
+static void override(unsigned pin, bool high)
+{
+    gpio_set_outover(pin, high ? GPIO_OVERRIDE_HIGH : GPIO_OVERRIDE_LOW);
+}
+
+bool probex_board_swj_pins(bool jtag, uint8_t output, uint8_t select, uint8_t *sample)
+{
+    if (!sample || active == OFF || jtag != (active != SWD)) return false;
+    if (select & 2) {
+        override(MODE, output & 2);
+        direction(true);
+    }
+    if (jtag && (select & 4)) override(TDI, output & 4);
+    if (select & 1) {
+        busy_wait_us_32(1);
+        override(CLK, output & 1);
+    }
+    busy_wait_us_32(1);
+    *sample = gpio_get(CLK) | (gpio_get(MODE) << 1);
+    if (jtag) *sample |= (gpio_get(TDI) << 2) | (gpio_get(TDO) << 3);
+    return true;
+}
+
+static uint32_t shift(unsigned count, uint32_t data)
+{
+    gpio_set_outover(CLK, GPIO_OVERRIDE_NORMAL);
+    gpio_set_outover(MODE, GPIO_OVERRIDE_NORMAL);
+    if (active != SWD) gpio_set_outover(TDI, GPIO_OVERRIDE_NORMAL);
+    pio_sm_put_blocking(pio0, SM, count - 1);
+    pio_sm_put_blocking(pio0, SM, data);
+    return pio_sm_get_blocking(pio0, SM) >> (32 - count);
+}
+
+bool swd_wire_phase(unsigned period, unsigned clocks, bool drive, uint32_t tx,
+                    uint32_t *capture, uint32_t *prefix)
+{
+    if (active != SWD || !period || !clocks || clocks > 64 || probex_usb_protocol_reset_pending())
+        return false;
+    direction(drive);
+    uint64_t raw = shift(clocks > 32 ? 32 : clocks, tx);
+    if (clocks > 32) {
+        raw |= (uint64_t)shift(clocks - 32, drive ? __builtin_parity(tx) : 0) << 32;
+        if (prefix) *prefix = (uint32_t)raw & 3;
+        raw >>= clocks - 32;
+    }
+    if (capture) *capture = (uint32_t)raw;
+    return active == SWD;
+}
+
+bool probex_swd_sequence(unsigned bits, bool drive, uint64_t tx, uint64_t *rx)
+{
+    return swd_wire_sequence(rate, bits, drive, tx, rx);
+}
+
+bool probex_swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack)
+{
+    uint32_t dummy = 0;
+    return ack && swd_wire_packet_retry(rate, request, data ? data : &dummy, ack, 8, false);
+}
+
+bool probex_swd_transfer(uint32_t hz, bool select, uint8_t request, uint32_t *data, uint8_t *ack)
+{
+    if (!probex_swd_start(hz)) return false;
+    bool ok = (!select || swd_wire_select_sequence(rate)) && probex_swd_exchange(request, data, ack);
+    probex_swd_stop();
+    return ok;
+}
+
+bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write, uint8_t *read)
+{
+    for (unsigned i = 0; i < words; ++i) {
+        uint32_t word = write ? probex_load_le32(write + 4*i) : 0;
+        uint8_t ack;
+        if (!probex_swd_exchange(write ? 0xd : 0xf, &word, &ack) || ack != SWD_ACK_OK)
+            return false;
+        if (read) probex_store_le32(read + 4*i, word);
+    }
+    return true;
+}
+
+static bool jtag_ready(uint32_t hz)
+{
+    return (active == ARM_JTAG || active == JTAG) && rate == hz && !probex_usb_protocol_reset_pending();
+}
+
+bool probex_board_jtag_execute(const uint8_t *cycles, uint8_t *tdo, size_t bits,
+                               uint32_t half, uint32_t hz)
+{
+    (void)half;
+    if (!cycles || !bits) return false;
+    while (bits) {
+        if (!jtag_ready(hz)) return false;
+        unsigned n = bits > 16 ? 16 : bits;
+        uint32_t symbols = 0;
+        memcpy(&symbols, cycles, (n + 3) / 4);
+        uint32_t result = shift(n, symbols);
+        if (tdo) {
+            memcpy(tdo, &result, (n + 7) / 8);
+            tdo += (n + 7) / 8;
+        }
+        cycles += (n + 3) / 4;
+        bits -= n;
+    }
+    return jtag_ready(hz);
+}
+
+bool probex_board_jtag_repeat(bool tms, bool tdi, size_t count, uint32_t half, uint32_t hz)
+{
+    (void)half;
+    uint32_t symbols = (tdi | (tms << 1)) * 0x55555555U;
+    while (count) {
+        if (!jtag_ready(hz)) return false;
+        unsigned n = count > 16 ? 16 : count;
+        shift(n, symbols);
+        count -= n;
+    }
+    return jtag_ready(hz);
+}
+
+bool probex_board_jtag_clock_sample(bool tms, bool tdi, uint32_t half, uint32_t hz, bool *tdo)
+{
+    (void)half;
+    if (!tdo || !jtag_ready(hz)) return false;
+    *tdo = shift(1, tdi | (tms << 1));
+    return jtag_ready(hz);
+}
+
+/* Run-Test/Idle -> Shift-DR, exit on the last payload bit, Update-DR -> Idle. */
+static bool scan_dr(unsigned width, uint64_t request, unsigned idle, uint64_t *response)
+{
+    uint8_t symbols[12] = {2};
+    for (unsigned i = 0; i < width; ++i) {
+        unsigned at = 3 + i;
+        unsigned symbol = ((request >> i) & 1) | ((i + 1 == width) << 1);
+        symbols[at / 4] |= symbol << (2 * (at % 4));
+    }
+    unsigned update = 3 + width;
+    symbols[update / 4] |= 2u << (2 * (update % 4));
+    uint64_t raw = 0;
+    if (!probex_board_jtag_execute(symbols, (uint8_t *)&raw, width + 5, 0, rate) ||
+        !probex_board_jtag_repeat(false, false, idle, 0, rate)) return false;
+    *response = (raw >> 3) & ((1ULL << width) - 1);
+    return true;
+}
+
+bool probex_board_jtag_scan_dr_41_idle(const uint8_t tdi[6], uint8_t tdo[6], uint32_t idle,
+                                       uint32_t half, uint32_t hz)
+{
+    (void)half;
+    uint64_t request = 0, response;
+    if (!tdi || !tdo || hz != rate) return false;
+    memcpy(&request, tdi, 6);
+    if (!scan_dr(41, request, idle, &response)) return false;
+    memcpy(tdo, &response, 6);
+    return true;
+}
+
+bool probex_board_jtag_bind_dmi_stream_backend(uint32_t hz, jtag_dmi_stream_backend_t *backend)
+{
+    if (!backend || !jtag_ready(hz)) return false;
+    *backend = (jtag_dmi_stream_backend_t){
+        .scan_data = jtag_gpio_scan_dr_41_idle,
+        .scan_status = jtag_gpio_scan_dr_41_idle_status,
+    };
+    return true;
+}
+
+bool probex_arm_jtag_scan(uint64_t request, bool bypass, bool capture, uint64_t *response)
+{
+    if (active != ARM_JTAG || !response || !scan_dr(35 + bypass, request, 0, response))
+        return false;
+    *response &= capture ? (1ULL << 35) - 1 : 7;
+    return true;
+}
+
+unsigned probex_wire_arm_jtag_mem_batch(bool bypass, unsigned words, const uint8_t *write,
+                                        uint8_t *read, unsigned idle, uint8_t *ack)
+{
+    if (!ack) return 0;
+    *ack = 0;
+    for (unsigned i = 0; i < words; ++i) {
+        uint64_t word = write ? probex_load_le32(write + 4*i) : 0;
+        uint64_t response;
+        if (active != ARM_JTAG || !scan_dr(35 + bypass, (word << 3) | (write ? 6 : 7), idle, &response)) {
+            *ack = 0;
+            return i;
+        }
+        *ack = response & 7;
+        if (*ack != 2) return i;
+        /* The first response belongs to the previous transaction. */
+        if (read && i) probex_store_le32(read + 4*(i - 1), response >> 3);
+    }
+    return words;
+}

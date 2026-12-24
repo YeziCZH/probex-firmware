@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: BSD-3-Clause
+if(NOT PICO_SDK_PATH)
+    set(PICO_SDK_PATH "$ENV{PICO_SDK_PATH}")
+endif()
+set(PICO_BOARD pico2)
+set(PICO_PLATFORM rp2350-arm-s)
+include("${PICO_SDK_PATH}/external/pico_sdk_import.cmake")
+project(probex VERSION ${PROBEX_VERSION} LANGUAGES C CXX ASM)
+pico_sdk_init()
+include(cmake/probex_core.cmake)
+set(PROBEX_CHERRYUSB_DIR "" CACHE PATH "CherryUSB checkout")
+set(usb "${PROBEX_CHERRYUSB_DIR}")
+if(NOT EXISTS "${usb}/port/rp2040/usb_dc_rp2040.c")
+    message(FATAL_ERROR "Set PROBEX_CHERRYUSB_DIR to upstream CherryUSB with the RP device port")
+endif()
+
+set(lite_profile pico2)
+set(lite_profile_id 7)
+execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+                OUTPUT_VARIABLE lite_revision OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT lite_revision)
+    set(lite_revision unknown)
+endif()
+string(TIMESTAMP lite_build_utc "%Y-%m-%dT%H:%M:%SZ" UTC)
+set(TOOLCHAIN_VARIANT arm-none-eabi)
+set(HPM_BUILD_TYPE flash_uf2)
+set(lite_uf2_address 0x10000000)
+set(probex_debug_scan_backend pio)
+set(probex_build_jtag_max_hz 5000000)
+set(probex_build_cjtag_max_hz 0)
+configure_file(cmake/probex_build_info.h.in generated/probex_build_info.h @ONLY)
+
+set(port_sources boards/pico2/board_profile.c boards/pico2/wire.c
+    ports/rp2350/pal.c ports/rp2350/cdc.c)
+set_source_files_properties(${port_sources} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
+add_executable(probex ${PROBEX_CORE_C_SOURCES} ${PROBEX_PORTABLE_MEM_SOURCE}
+    boards/common/swd_wire.c ${port_sources}
+    ${usb}/core/usbd_core.c ${usb}/class/cdc/usbd_cdc_acm.c ports/rp2350/usb.c)
+target_include_directories(probex PRIVATE ${PROBEX_CORE_INCLUDE_DIRS}
+    boards/common ports/rp2350 ${CMAKE_CURRENT_BINARY_DIR}/generated
+    ${usb}/port/rp2040 ${usb}/core ${usb}/common ${usb}/class/cdc ${usb}/osal)
+target_compile_definitions(probex PRIVATE
+    PROBEX_ENABLE_CJTAG=0 PROBEX_ENABLE_WCH=0 PROBEX_USE_SCAN_OVERLAY=0
+    PROBEX_USB_PORT_CONFIG_HEADER="probex_usb_port_config.h" PICO_STACK_SIZE=16384)
+target_link_libraries(probex PRIVATE pico_stdlib pico_unique_id hardware_pio hardware_watchdog)
+pico_generate_pio_header(probex ${CMAKE_CURRENT_SOURCE_DIR}/boards/pico2/scan.pio)
+pico_add_extra_outputs(probex)
+
+# Reserve 16 KiB at the top of main SRAM for the protocol and IRQ stack.
+# Keep the SDK's image definition, boot block and flash layout intact.
+set(memmap "${PICO_SDK_PATH}/src/rp2_common/pico_crt0/rp2350/memmap_default.ld")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${memmap}")
+file(READ "${memmap}" layout)
+string(REPLACE "0x20000000, LENGTH = 512k" "0x20000000, LENGTH = 496k" layout "${layout}")
+string(REPLACE "0x20081000, LENGTH = 4k" "0x2007C000, LENGTH = 16k" layout "${layout}")
+if(NOT layout MATCHES "LENGTH = 496k" OR NOT layout MATCHES "0x2007C000")
+    message(FATAL_ERROR "Unexpected RP2350 memory layout. Use Pico SDK 2.2.0.")
+endif()
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/pico2.ld" "${layout}")
+pico_set_linker_script(probex "${CMAKE_CURRENT_BINARY_DIR}/pico2.ld")

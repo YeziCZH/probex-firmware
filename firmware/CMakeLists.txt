@@ -2,9 +2,14 @@
 # SPDX-License-Identifier: BSD-3-Clause
 cmake_minimum_required(VERSION 3.13)
 
-set(PROBEX_PORT "hpm" CACHE STRING "Target MCU port backend: hpm, cortex_m7, or template")
+set(PROBEX_PORT "hpm" CACHE STRING "Target MCU port backend: hpm, rp2350, cortex_m7, or template")
 set(APP_NAME probex)
 set(PROBEX_VERSION "0.5.0" CACHE STRING "Firmware version (major.minor.patch)")
+
+if(PROBEX_PORT STREQUAL "rp2350")
+    include(ports/rp2350/pico2.cmake)
+    return()
+endif()
 
 if(NOT PROBEX_PORT STREQUAL "hpm")
     project(${APP_NAME}_core VERSION ${PROBEX_VERSION} LANGUAGES C)

@@ -1,0 +1,28 @@
+; SPDX-License-Identifier: BSD-3-Clause
+; FIFO pairs: bit count minus one, then LSB-first data. Stop low even
+; when the CPU is preempted between chunks. Four SM cycles per bit.
+.program swd
+.side_set 1
+.wrap_target
+    pull block        side 0
+    out x, 32         side 0
+    pull block        side 0
+bitloop:
+    out pins, 1       side 0 [1]
+    in pins, 1        side 1
+    jmp x-- bitloop   side 1
+    push block        side 0
+.wrap
+
+.program jtag
+.side_set 1
+.wrap_target
+    pull block        side 0
+    out x, 32         side 0
+    pull block        side 0
+bitloop:
+    out pins, 2       side 0 [1]
+    in pins, 1        side 1
+    jmp x-- bitloop   side 1
+    push block        side 0
+.wrap
