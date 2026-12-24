@@ -2,6 +2,7 @@
 #include "board_hal.h"
 #include "jtag_gpio.h"
 #include "probex_usb.h"
+#include "probex_pal.h"
 #include "scan.pio.h"
 #include "scan_fifo.h"
 #include "swd_wire.h"
@@ -12,7 +13,14 @@ enum link { OFF, SWD, JTAG, ARM_JTAG };
 static volatile enum link active;
 static unsigned swd_offset, jtag_offset;
 static volatile unsigned rate;
-static bool initialized, driving;
+static bool initialized, driving, overridden;
+static probex_usb_reset_guard_t guard;
+
+// Bound before the first scan. Keep the same checks as the USB dispatcher.
+static inline bool reset_pending(void)
+{
+    return *guard.requested || *guard.rx_overflow || probex_pal_usb_link_event_pending();
+}
 
 bool probex_board_jtag_clock_supported(uint32_t hz)
 {
@@ -50,6 +58,7 @@ static void disconnect(void)
     if (initialized) hw_clear_bits(&pio0->input_sync_bypass, (1u << TDO) | (1u << MODE));
     pico2_cjtag_disconnect();
     pico2_wch_disconnect();
+    overridden = false;
     active = OFF;
     rate = 0;
 }
@@ -79,6 +88,7 @@ static bool start(enum link link, uint32_t hz)
         pio_sm_claim(pio0, SM);
         swd_offset = pio_add_program(pio0, &swd_program);
         jtag_offset = pio_add_program(pio0, &jtag_program);
+        guard = probex_usb_bind_reset_guard();
         initialized = true;
     }
     probex_board_debug_pins_release();
@@ -135,6 +145,7 @@ static void direction(bool drive)
 /* Static SWJ operations override the stalled SM, preserving unselected pins. */
 static void override(unsigned pin, bool high)
 {
+    overridden = true;
     gpio_set_outover(pin, high ? GPIO_OVERRIDE_HIGH : GPIO_OVERRIDE_LOW);
 }
 
@@ -158,23 +169,30 @@ bool probex_board_swj_pins(bool jtag, uint8_t output, uint8_t select, uint8_t *s
 
 static void resume_clock(void)
 {
+    if (!overridden) return;
+    overridden = false;
     gpio_set_outover(CLK, GPIO_OVERRIDE_NORMAL);
     gpio_set_outover(MODE, GPIO_OVERRIDE_NORMAL);
     if (active != SWD) gpio_set_outover(TDI, GPIO_OVERRIDE_NORMAL);
+}
+
+static inline uint32_t swd_header(unsigned count, bool drive)
+{
+    return ((count - 1) << 16) | ((count & 31) << 1) | drive;
 }
 
 /* One FIFO transaction covers up to 64 clocks, including parity and
  * turnaround. The PIO pushes whole words followed by a partial word or zero. */
 static bool __not_in_flash_func(swd_shift)(unsigned count, bool drive, uint64_t tx, uint64_t *rx)
 {
-    if (active != SWD || !count || count > 64 || probex_usb_protocol_reset_pending())
+    if (active != SWD || !count || count > 64 || reset_pending())
         return false;
     resume_clock();
     unsigned tail = count & 31;
-    uint32_t header = ((count - 1) << 16) | (tail << 1) | drive;
-    pio_sm_put_blocking(pio0, SM, header);
-    pio_sm_put_blocking(pio0, SM, (uint32_t)tx);
-    if (count > 32) pio_sm_put_blocking(pio0, SM, tx >> 32);
+    uint32_t header = swd_header(count, drive);
+    pio_sm_put(pio0, SM, header);
+    pio_sm_put(pio0, SM, (uint32_t)tx);
+    if (count > 32) pio_sm_put(pio0, SM, tx >> 32);
 
     uint64_t raw = 0;
     for (unsigned i = 0; i < count / 32; ++i)
@@ -183,7 +201,7 @@ static bool __not_in_flash_func(swd_shift)(unsigned count, bool drive, uint64_t 
     if (tail) raw |= (uint64_t)(last >> (32 - tail)) << (count - tail);
     driving = drive;
     if (rx) *rx = raw;
-    return active == SWD && !probex_usb_protocol_reset_pending();
+    return active == SWD && !reset_pending();
 }
 
 bool swd_wire_phase(unsigned period, unsigned clocks, bool drive, uint32_t tx,
@@ -205,10 +223,57 @@ bool probex_swd_sequence(unsigned bits, bool drive, uint64_t tx, uint64_t *rx)
     return swd_shift(bits, drive, tx, drive ? NULL : rx);
 }
 
-bool probex_swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack)
+// Queue the request and turnaround together. Only the ACK decides whether
+// to drive the data phase. The shared recovery path handles WAIT/FAULT/ORUN.
+bool __not_in_flash_func(probex_swd_exchange)(uint8_t request, uint32_t *data, uint8_t *ack)
 {
+    if (!ack) return false;
     uint32_t dummy = 0;
-    return ack && swd_wire_packet_retry(rate, request, data ? data : &dummy, ack, 8, false);
+    if (!data) data = &dummy;
+    bool read = request & SWD_REQ_READ;
+    unsigned code = request & 15u;
+    // Bit n of 0x6996 gives the parity of the four-bit request n.
+    unsigned header = 0x81u | (code << 1) | (((0x6996u >> code) & 1u) << 5);
+    for (unsigned attempt = 0; attempt < SWD_MAX_ATTEMPTS; ++attempt) {
+        *ack = SWD_NO_ACK;
+        if (active != SWD || reset_pending()) return false;
+        resume_clock();
+        pio_sm_put(pio0, SM, swd_header(8, true));
+        pio_sm_put(pio0, SM, header);
+        pio_sm_put(pio0, SM, swd_header(read ? 4 : 5, false));
+        pio_sm_put(pio0, SM, 0);
+        (void)pio_sm_get_blocking(pio0, SM);
+        *ack = (pio_sm_get_blocking(pio0, SM) >> (read ? 29 : 28)) & 7;
+        driving = false;
+        if (active != SWD || reset_pending()) return false;
+        if (*ack != SWD_ACK_OK) {
+            if (!swd_wire_finish(rate, request, data, *ack, 8)) return false;
+            if (*ack == SWD_ACK_WAIT && !(request & SWD_REQ_ORUN)) continue;
+            return true;
+        }
+
+        // RX is empty and the SM has consumed all four request words.
+        // Read parity and turnaround share the second RX word. Start idle
+        // clocks before checking parity, including on a parity failure.
+        pio_sm_put(pio0, SM, swd_header(read ? 34 : 41, !read));
+        pio_sm_put(pio0, SM, read ? 0 : *data);
+        pio_sm_put(pio0, SM, read ? 0 : __builtin_parity(*data));
+        if (read) {
+            pio_sm_put(pio0, SM, swd_header(8, true));
+            pio_sm_put_blocking(pio0, SM, 0);
+        }
+        uint32_t word = pio_sm_get_blocking(pio0, SM);
+        uint32_t tail = pio_sm_get_blocking(pio0, SM);
+        if (read) (void)pio_sm_get_blocking(pio0, SM);
+        driving = true;
+        if (active != SWD || reset_pending()) return false;
+        if (read) {
+            if (((tail >> 30) & 1u) != (unsigned)__builtin_parity(word)) return false;
+            *data = word;
+        }
+        return true;
+    }
+    return true; // WAIT exhausted, reported through ack.
 }
 
 bool probex_swd_transfer(uint32_t hz, bool select, uint8_t request, uint32_t *data, uint8_t *ack)
@@ -233,7 +298,7 @@ bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write, uint8_t *read
 
 static bool jtag_ready(uint32_t hz)
 {
-    return (active == ARM_JTAG || active == JTAG) && rate == hz && !probex_usb_protocol_reset_pending();
+    return (active == ARM_JTAG || active == JTAG) && rate == hz && !reset_pending();
 }
 
 static bool jtag_running(void) { return active == JTAG || active == ARM_JTAG; }
@@ -268,25 +333,44 @@ bool probex_board_jtag_clock_sample(bool tms, bool tdi, uint32_t half, uint32_t 
     return true;
 }
 
-/* Run-Test/Idle -> Shift-DR, exit on the last payload bit, Update-DR -> Idle. */
-static bool scan_dr(unsigned width, uint64_t request, unsigned idle, uint64_t *response)
+// Spread sixteen TDI bits into the even positions of a PIO FIFO word.
+static inline uint32_t spread(uint16_t value)
 {
-    uint8_t symbols[12] = {2};
-    for (unsigned i = 0; i < width; ++i) {
-        unsigned at = 3 + i;
-        unsigned symbol = ((request >> i) & 1) | ((i + 1 == width) << 1);
-        symbols[at / 4] |= symbol << (2 * (at % 4));
-    }
-    unsigned update = 3 + width;
-    symbols[update / 4] |= 2u << (2 * (update % 4));
-    uint64_t raw = 0;
-    if (!probex_board_jtag_execute(symbols, (uint8_t *)&raw, width + 5, 0, rate) ||
-        !probex_board_jtag_repeat(false, false, idle, 0, rate)) return false;
-    *response = (raw >> 3) & ((1ULL << width) - 1);
+    uint32_t x = value;
+    x = (x | (x << 8)) & 0x00ff00ffu;
+    x = (x | (x << 4)) & 0x0f0f0f0fu;
+    x = (x | (x << 2)) & 0x33333333u;
+    return (x | (x << 1)) & 0x55555555u;
+}
+
+/* Idle -> Shift-DR, exit on the last payload bit, Update-DR -> Idle.
+ * All data and TMS edges fit in three words. Clock up to one more
+ * word of zeros inline for targets requiring additional idle. */
+static inline __attribute__((always_inline)) bool scan_dr(unsigned width, uint64_t request, unsigned idle, uint64_t *response)
+{
+    if (!jtag_running() || reset_pending()) return false;
+    resume_clock();
+    unsigned extra = MIN(idle, 64 - (width + 5));
+    unsigned clocks = width + 5 + extra;
+    uint64_t mask = (1ULL << width) - 1;
+    uint64_t bits = (request & mask) << 3;
+    uint32_t exit_tms = 0xau << (2 * (width + 2 - 32));
+    pio_sm_put(pio0, SM, ((clocks - 1) << 16) | (clocks & 15));
+    pio_sm_put(pio0, SM, spread(bits) | 2u);
+    pio_sm_put(pio0, SM, spread(bits >> 16));
+    pio_sm_put(pio0, SM, spread(bits >> 32) | exit_tms);
+    if (clocks > 48) pio_sm_put_blocking(pio0, SM, 0);
+    uint32_t lo = pio_sm_get_blocking(pio0, SM) >> 16;
+    lo |= pio_sm_get_blocking(pio0, SM) & 0xffff0000u;
+    uint32_t hi = pio_sm_get_blocking(pio0, SM) >> (64 - MIN(clocks, 48u));
+    if (clocks > 48) (void)pio_sm_get_blocking(pio0, SM);
+    if (!jtag_running() || reset_pending()) return false;
+    if (idle > extra && !jtag_shift(NULL, 0, NULL, idle - extra, rate)) return false;
+    *response = (((uint64_t)hi << 29) | (lo >> 3)) & mask;
     return true;
 }
 
-bool probex_board_jtag_scan_dr_41_idle(const uint8_t tdi[6], uint8_t tdo[6], uint32_t idle,
+bool __not_in_flash_func(probex_board_jtag_scan_dr_41_idle)(const uint8_t tdi[6], uint8_t tdo[6], uint32_t idle,
                                        uint32_t half, uint32_t hz)
 {
     (void)half;
@@ -298,17 +382,40 @@ bool probex_board_jtag_scan_dr_41_idle(const uint8_t tdi[6], uint8_t tdo[6], uin
     return true;
 }
 
+static uint64_t __not_in_flash_func(dmi_data)(uint32_t lo, uint32_t hi, uint32_t idle)
+{
+    uint64_t response;
+    if (active != JTAG || !scan_dr(41, ((uint64_t)hi << 32) | lo, idle, &response))
+        return 0;
+    return jtag_dmi_pack_data(response);
+}
+
+static uint32_t __not_in_flash_func(dmi_status)(uint32_t lo, uint32_t hi, uint32_t idle)
+{
+    uint64_t result = dmi_data(lo, hi, idle);
+    return result ? 4u | (result & 3u) : 0;
+}
+
+static uint32_t __not_in_flash_func(dmi_status_word)(const uint8_t *data, uint32_t hi, uint32_t idle)
+{
+    uint32_t value = probex_load_le32(data);
+    return dmi_status(2u | (value << 2), hi | (value >> 30), idle);
+}
+
 bool probex_board_jtag_bind_dmi_stream_backend(uint32_t hz, jtag_dmi_stream_backend_t *backend)
 {
     if (!backend || !jtag_ready(hz)) return false;
     *backend = (jtag_dmi_stream_backend_t){
         .scan_data = jtag_gpio_scan_dr_41_idle,
         .scan_status = jtag_gpio_scan_dr_41_idle_status,
+        .scan_data_packed = dmi_data,
+        .scan_status_packed = dmi_status,
+        .scan_status_packed_word = dmi_status_word,
     };
     return true;
 }
 
-bool probex_arm_jtag_scan(uint64_t request, bool bypass, bool capture, uint64_t *response)
+bool __not_in_flash_func(probex_arm_jtag_scan)(uint64_t request, bool bypass, bool capture, uint64_t *response)
 {
     if (active != ARM_JTAG || !response || !scan_dr(35 + bypass, request, 0, response))
         return false;
