@@ -139,7 +139,7 @@ static probex_status_t __not_in_flash_func(sdi_frame)(uint8_t address, uint32_t 
     return wire_cancelled() ? PROBER_STATUS_CANCELLED : PROBER_STATUS_OK;
 }
 
-probex_status_t probex_wch_sdi_frame(uint8_t address, uint32_t value, uint32_t *read, uint32_t *status)
+probex_status_t __not_in_flash_func(probex_wch_sdi_frame)(uint8_t address, uint32_t value, uint32_t *read, uint32_t *status)
 {
     if (address >= 128) return PROBER_STATUS_INVALID_ARGUMENT;
     probex_status_t result = sdi_frame(address, value, read, false);
@@ -147,17 +147,17 @@ probex_status_t probex_wch_sdi_frame(uint8_t address, uint32_t value, uint32_t *
     return sdi_frame(0x16, 0, status, false);
 }
 
-probex_status_t probex_wch_sdi_bypass_read(uint32_t *read)
+probex_status_t __not_in_flash_func(probex_wch_sdi_bypass_read)(uint32_t *read)
 {
     return read ? sdi_frame(0, 0, read, true) : PROBER_STATUS_INVALID_ARGUMENT;
 }
 
-probex_status_t probex_wch_sdi_bypass_write(uint32_t value)
+probex_status_t __not_in_flash_func(probex_wch_sdi_bypass_write)(uint32_t value)
 {
     return sdi_frame(0, value, NULL, true);
 }
 
-probex_status_t probex_wch_sdi_data0_batch(uint32_t *read, const uint8_t *write,
+probex_status_t __not_in_flash_func(probex_wch_sdi_data0_batch)(uint32_t *read, const uint8_t *write,
                                           size_t words, uint32_t *status)
 {
     if (words && !!read == !!write) return PROBER_STATUS_INVALID_ARGUMENT;
