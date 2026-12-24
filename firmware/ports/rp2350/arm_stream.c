@@ -54,6 +54,7 @@ static atomic_uint published, consumed;
 static atomic_bool running, cancel;
 static uint32_t count, dropped, missed;
 static uint8_t ap;
+enum { grid_adaptive = 4, grid_raw = 5 };
 static uint8_t encoding;
 static probex_status_t result, abort_reason;
 static const probex_stream_ops_t ops;
@@ -68,7 +69,7 @@ enum { burst = 5, max_grid_body = 1031 + 1030 };
 
 static bool burst_enabled(void)
 {
-    return encoding == 4 && interval <= 600;
+    return encoding >= grid_adaptive && interval <= 600;
 }
 
 static bool ready(void *ctx)
@@ -229,7 +230,7 @@ static unsigned encode_times(uint8_t *dst, block_t *b)
 {
     probex_store_le32(dst, b->first);
     probex_store_le32(dst + 4, b->records[0][0]);
-    if (encoding == 4)
+    if (encoding >= grid_adaptive)
         return encode_grid(dst, b);
     dst[8] = selection;
     dst[9] = period_code;
@@ -263,7 +264,7 @@ static unsigned encode_vector(uint8_t *dst, block_t *b)
         }
         uint8_t *payload = dst + pos + 2;
         unsigned end = 0;
-        if (encoding >= 3 && b[k].records[128][1] != b[k].records[127][1]) {
+        if (encoding != grid_raw && encoding >= 3 && b[k].records[128][1] != b[k].records[127][1]) {
             unsigned steps = pack_steps(payload + 5, &b[k], 1, batch);
             if (steps) {
                 probex_store_le32(payload, b[k].records[0][1]);
@@ -271,7 +272,7 @@ static unsigned encode_vector(uint8_t *dst, block_t *b)
                 end = 5 + steps;
             }
         }
-        if (!end)
+        if (!end && encoding != grid_raw)
             end = pack_values(payload, &b[k]);
         if (encoding >= 3 && end == 69) /* constant lane, omit empty tag table */
             end = 4;
@@ -354,15 +355,15 @@ probex_status_t arm_stream_begin(const probex_session_t *session, const uint8_t 
 {
     count = probex_load_le32(p + 9);
     encoding = p[13];
-    if (encoding > (vector ? 4 : 2) || !count || count % batch || count > 6000000 || (p[5] & 3) ||
+    if (encoding > (vector ? grid_raw : 2) || !count || count % batch || count > 6000000 || (p[5] & 3) ||
         probex_load_le32(p) != 30000000 || probex_pal_cycles_hz() != 150000000)
         return PROBER_STATUS_INVALID_ARGUMENT;
     selection = vector ? p[14] : 0;
     period_code = vector ? p[15] : 10;
     bool single = selection && !(selection & (selection - 1));
     bool single_fast = encoding >= 3 && period_code <= 1 && single;
-    bool rate = encoding == 4 && period_code >= 100 && period_code <= 199;
-    if (encoding == 4 && (!single || !period_code))
+    bool rate = encoding >= grid_adaptive && period_code >= 100 && period_code <= 199;
+    if (encoding >= grid_adaptive && (!single || !period_code))
         return PROBER_STATUS_INVALID_ARGUMENT;
     if (vector && (encoding < 2 || !selection || selection > 15 || (p[5] & 15) ||
                    (p[15] < 5 && !single_fast) || (p[15] > 10 && !rate) || (p[15] < 7 && selection == 15)))

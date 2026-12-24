@@ -253,3 +253,12 @@ normally produce 5245 bytes in 82 packets. The next slot can be armed
 directly from the completion interrupt. The final partial group is flushed
 before the terminal frame. Grouping adds up to four block periods of
 buffering before the first submission (4.096 ms at 250 kS/s).
+
+### Encoding 5 for uncompressed values
+
+For a single periodic word use encoding 5 with period code 150 for
+250 kSa/s (600 ticks, 4 us), or code 5 for 200 kSa/s (750 ticks, 5 us).
+Requests and timing metadata follow encoding 4. The probe skips all value
+predictors and always writes length 1024 followed by 256 little-endian
+u32 values and the block CRC, even for a constant input. Select the rate
+per request. There is no automatic rate fallback.
