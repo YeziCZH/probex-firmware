@@ -48,6 +48,25 @@ def smoke(dev):
     print(dev.serial_number, info[5:5 + info[2]].decode(), "USB smoke passed")
 
 
+def swd_target(dev):
+    """Read the same target's DPIDR across both SWD sampling phases."""
+    rates = (100000, 500000, *(mhz * 1000000 for mhz in SCAN_MHZ))
+    expected = None
+    tag = 6
+    try:
+        # Exercise both directions across the phase and synchronizer boundaries.
+        for hz in rates + rates[::-1]:
+            reply = request(dev, tag, 1, struct.pack("<I", hz), tunnel=3)
+            tag += 1
+            ack, dpidr = struct.unpack("<B3xI", reply)
+            if ack != 1 or not dpidr & 1 or dpidr == 0xFFFFFFFF or expected not in (None, dpidr):
+                raise RuntimeError(f"SWD at {hz} Hz returned ACK {ack}, DPIDR {dpidr:#010x}")
+            expected = dpidr
+        print(f"SWD DPIDR {expected:#010x} passed {len(rates)} rates in both directions")
+    finally:
+        request(dev, tag + 1, 1, struct.pack("<BBBH", 2, 2, 0, 8180))
+
+
 def waveform(dev, mode, mhz):
     """Generate repeatable bursts for an external logic analyzer."""
     hz = mhz * 1000000
@@ -186,6 +205,8 @@ if __name__ == "__main__":
     tests.add_argument("--loopback", action="store_true",
                         help="requires GP2 wired to GP5 with no target connected")
     tests.add_argument("--oscan1", action="store_true", help="cJTAG command checks without a target")
+    tests.add_argument("--swd-target", action="store_true",
+                       help="read DPIDR from an attached SWD target at 100 kHz through 30 MHz and back")
     tests.add_argument("--sdi-batch", action="store_true",
                        help="read DMSTATUS batches from a 4 MHz SDI target")
     tests.add_argument("--rvswd-batch", action="store_true",
@@ -203,6 +224,8 @@ if __name__ == "__main__":
         smoke(device)
         if args.loopback:
             loopback(device)
+        elif args.swd_target:
+            swd_target(device)
         elif args.rvswd_batch or args.sdi_batch:
             wch_batch(device, args.sdi_batch)
         elif args.wch_unconnected:

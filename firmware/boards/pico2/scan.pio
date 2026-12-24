@@ -7,11 +7,13 @@
 header:
     out pindirs, 1    side 0
     out x, 15         side 0
+public count:
     out y, 16         side 0
 .wrap_target
     out pins, 1       side 0 [1]
     jmp y-- more      side 1
     in pins, 1        side 1
+finish:
     jmp !x flush      side 0
     out null, 32      side 0
 flush:
@@ -20,6 +22,13 @@ flush:
 more:
     in pins, 1        side 1
 .wrap
+; At low rates the SM wraps from count to early instead. Sample on
+; the rising edge and keep the same four cycles per SWCLK period.
+public early:
+    out pins, 1       side 0 [1]
+    in pins, 1        side 1
+    jmp y-- early     side 1
+    jmp finish        side 0
 
 ; Automatic pull every 16 symbols and push every 16 TDO bits. The header
 ; supplies a partial-word flag in X and the total clock count minus one

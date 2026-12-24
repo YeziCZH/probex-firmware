@@ -95,6 +95,10 @@ static bool start(enum link link, uint32_t hz)
     bool swd = link == SWD;
     pio_sm_config cfg = swd ? swd_program_get_default_config(swd_offset)
                             : jtag_program_get_default_config(jtag_offset);
+    // A quarter-period delay misses the STM32F103 SWDIO window at low
+    // rates. Keep the delayed sample at high rates for input setup time.
+    if (swd && hz <= 6000000U)
+        sm_config_set_wrap(&cfg, swd_offset + swd_offset_early, swd_offset + swd_offset_count);
     sm_config_set_sideset_pins(&cfg, CLK);
     sm_config_set_out_pins(&cfg, swd ? MODE : TDI, swd ? 1 : 2);
     sm_config_set_in_pins(&cfg, swd ? MODE : TDO);
