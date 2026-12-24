@@ -4,7 +4,7 @@
 
 ProbeX 的 [USB 协议](docs/ProbeX-Protocol.zh-CN.md)定义主机和调试探针之间的通信方式。可移植的 C11 内核负责会话、命令分派和目标访问。移植到其他 MCU 时，从[移植模板](ports/template/README.md)开始，实现平台接口、USB 驱动和板级引脚控制。
 
-Raspberry Pi Pico 2（RP2350）实验移植的构建、接线和 USB 检查见 [Pico 2 指南](ports/rp2350/README.md)。
+使用 Raspberry Pi Pico 2？直接看 [刷写和接线步骤](ports/rp2350/README.md)。
 
 下文介绍当前 HPM53xx 参考移植的接线、调试能力和固件安装。各板型支持的通道不同，主机应在连接时查询。
 
@@ -90,11 +90,9 @@ USB 计时诊断默认关闭。构建时用 `-DPROBEX_USB_STOP_TRACE=ON` 开启�
 | **HPM5300EVK** | 全 6 种 | 固定 3.3 V EVK 电平、UART3 串口、**SPI `0x11`**（实例 0）、**GPIO `0x12`**。 | `.uf2`（TinyUF2）/ `flash_xip` |
 | **ProbeX OB**（`HPM5100EVKRevB`） | RISC-V JTAG 与 cJTAG（OScan1） | 板载 RISC-V 调试器，配 UART2 串口（不含 Arm 与 WCH）。 | `.uf2`（TinyUF2） |
 | **akaLink Lite** | Arm SWD/JTAG、RISC-V 四线 JTAG 与 cJTAG（OScan1）、Raw JTAG/cJTAG、WCH SDI 与 RVSWD | 20-pin `J103` 目标接口经 SN74LVC1T45 电平转换：A 侧固定 3.3 V，B 侧跟随目标 `VTref`；`PB10` ADC 采样 `VTref`（5.1k/5.1k 分压，`1.7–5.0 V`）并检测掉压；`PA26`/Q104 控制 `nSRST`；状态灯 `PB11`/`PB12`；UART2 CDC（`PA08`/`PA09`）与 TDI/TDO 共用。无可编程目标供电。 | .uf2 (TinyUF2) / `flash_xip` |
-| [**Raspberry Pi Pico 2 (RP2350)**](ports/rp2350/README.md) | 实验支持，Arm SWD / JTAG、RISC-V JTAG / cJTAG、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0，USB 全速 | BOOTSEL，独立 UF2 |
+| [**Raspberry Pi Pico 2 (RP2350)**](ports/rp2350/README.md) | Arm SWD / JTAG、RISC-V JTAG / cJTAG、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0，USB 全速 | BOOTSEL，独立 UF2 |
 
-Pico 2 是 ProbeX 首款 **USB Full Speed（12 Mbit/s）** 探针。请从 [GitHub Releases](https://github.com/probex-embedded/probex-firmware/releases) 下载独立的 `ProbeX-Pico2-RP2350.uf2` 和同名 `.sha256`，校验后按住 BOOTSEL 接入 USB，将 UF2 复制到 RP2350 启动盘。HPM 压缩包仅适用于 HPM 板卡。 RISC-V 和 WCH 目标板验证仍待完成。
-
-30 MHz、STM32F103ZET6、4 KiB 双请求队列实测，含 USB 往返。SWD 读写为 **1.069 / 0.881 MB/s**，JTAG 为 **1.069 / 0.880 MB/s**。
+**Pico 2 是 ProbeX 首款 USB 全速探针。** 在 STM32F103ZET6 上用 30 MHz 时钟连续读写 SRAM，每次传 4 KiB，同时保留两个请求。计入 USB 往返后，SWD 读写分别达到 **1.069 和 0.881 MB/s**，JTAG 为 **1.069 和 0.880 MB/s**。
 
 HPM53xx 发布配置使用 FGPIO 扫描。[发布打包脚本](scripts/package_release.sh) 会核对 CMake 记录的后端，并将其写入发布清单。
 

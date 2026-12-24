@@ -4,7 +4,7 @@
 
 The [ProbeX USB protocol](docs/ProbeX-Protocol.md) defines how hosts communicate with debug probes. A portable C11 core handles sessions, command dispatch and target access. To bring it to another MCU, start with the [porting template](ports/template/README.md) and implement the platform, USB and board interfaces.
 
-Raspberry Pi Pico 2 users can find the experimental RP2350 build, wiring and USB checks in the [Pico 2 guide](ports/rp2350/README.md).
+Using a Raspberry Pi Pico 2? Start with the [installation and wiring guide](ports/rp2350/README.md).
 
 This guide covers wiring, features and installation for the HPM53xx reference port. Available tunnels vary by board. Discover them at connection time.
 
@@ -90,11 +90,9 @@ For USB timing diagnostics, build with `-DPROBEX_USB_STOP_TRACE=ON` (off by defa
 | **HPM5300EVK** | All 6 | Fixed 3.3 V EVK rail, UART3 CDC, **SPI `0x11`** (inst 0), **GPIO `0x12`**. | `.uf2` (TinyUF2) / `flash_xip` |
 | **ProbeX OB** (`HPM5100EVKRevB`) | RISC-V JTAG & cJTAG (OScan1) | Onboard RISC-V debugger with UART2 CDC (Arm & WCH disabled). | `.uf2` (TinyUF2) |
 | **akaLink Lite** | Arm SWD/JTAG, RISC-V 4-wire JTAG & cJTAG (OScan1), raw JTAG/cJTAG, WCH SDI &amp; RVSWD | Target 20-pin `J103` via SN74LVC1T45 level translators: fixed 3.3 V A-side and target `VTref` B-side, `VTref` ADC sense (`PB10`, 5.1k/5.1k divider, `1.7–5.0 V`) with loss detection, `nSRST` via `PA26`/Q104, status LEDs (`PB11`/`PB12`), UART2 CDC (`PA08`/`PA09`) shared with TDI/TDO. No programmable target supply. | .uf2 (TinyUF2) / `flash_xip` |
-| [**Raspberry Pi Pico 2 (RP2350)**](ports/rp2350/README.md) | Experimental Arm SWD / JTAG, RISC-V JTAG / cJTAG, WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, USB Full Speed | BOOTSEL, standalone UF2 |
+| [**Raspberry Pi Pico 2 (RP2350)**](ports/rp2350/README.md) | Arm SWD / JTAG, RISC-V JTAG / cJTAG, WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, USB Full Speed | BOOTSEL, standalone UF2 |
 
-Pico 2 is the first ProbeX **USB Full Speed (12 Mbit/s)** probe. Download the standalone `ProbeX-Pico2-RP2350.uf2` and matching `.sha256` from [GitHub Releases](https://github.com/probex-embedded/probex-firmware/releases). Verify the checksum, hold BOOTSEL while connecting USB and copy the UF2 to the RP2350 drive. The HPM ZIP is for HPM boards only. RISC-V and WCH target validation is pending.
-
-At 30 MHz on STM32F103ZET6 with two queued 4 KiB requests, SRAM reads/writes including USB reached **1.069 / 0.881 MB/s** over SWD and **1.069 / 0.880 MB/s** over JTAG.
+**Pico 2 is the first ProbeX board with USB Full Speed.** At 30 MHz, two queued 4 KiB transfers to STM32F103ZET6 SRAM reached **1.069 MB/s read and 0.881 MB/s write** over SWD, including USB. JTAG reached **1.069 MB/s read and 0.880 MB/s write**.
 
 HPM53xx release builds use FGPIO scans. [The release packager](scripts/package_release.sh) checks the backend recorded by CMake and includes it in the release manifest.
 

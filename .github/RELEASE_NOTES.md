@@ -2,11 +2,16 @@
 
 ### Raspberry Pi Pico 2 (RP2350) · USB Full Speed
 
-ProbeX 首款 USB 全速探针。下载独立的 **`ProbeX-Pico2-RP2350.uf2`** 和 **`ProbeX-Pico2-RP2350.uf2.sha256`**。校验后按住 BOOTSEL 连接 USB，复制 UF2 到 RP2350 启动盘。仅接 3.3 V 目标。
+下载 **`ProbeX-Pico2-RP2350.uf2`** 和 **`ProbeX-Pico2-RP2350.uf2.sha256`**。按住 BOOTSEL 接入 USB，松开按键后把 UF2 拖到启动盘。调试 3.3 V 的 STM32 时，GP3 接 SWDIO，GP4 接 SWCLK，两块板共地。
 
-For the first ProbeX USB Full Speed probe, verify the standalone image with `sha256sum -c ProbeX-Pico2-RP2350.uf2.sha256`. Hold BOOTSEL while connecting USB and copy the UF2 to the RP2350 drive. Use 3.3 V logic only.
+Download the two files above and run `sha256sum -c ProbeX-Pico2-RP2350.uf2.sha256`. Hold BOOTSEL while connecting USB, release it and drag the UF2 onto the drive. For a 3.3 V STM32 board, connect GP3 to SWDIO, GP4 to SWCLK and GND to GND.
 
-STM32F103ZET6 · 30 MHz · 4 KiB · SRAM 读/写 (read/write) · SWD **1.069 / 0.881 MB/s** · JTAG **1.069 / 0.880 MB/s**. [接线与测试条件 / Wiring and test setup](@SOURCE@/firmware/ports/rp2350/README.md)
+| STM32F103ZET6 · 30 MHz · 4 KiB | SRAM 读 / Read | SRAM 写 / Write |
+|---|---:|---:|
+| SWD | 1.069 MB/s | 0.881 MB/s |
+| JTAG | 1.069 MB/s | 0.880 MB/s |
+
+[完整接线与采样性能 / Pinout and sampling results](@SOURCE@/firmware/ports/rp2350/README.md)
 
 ### HPM53xx
 

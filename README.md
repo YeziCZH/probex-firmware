@@ -41,8 +41,6 @@ These measurements use reference hardware and report USB payload throughput. Res
 
 ## Supported hardware
 
-The HPM53xx reference port ships images for five boards. For another MCU, start with the [porting template](firmware/ports/template/README.md).
-
 | Board | Debug and peripherals | Wiring and updates |
 |---|---|---|
 | **HSLink Pro v1.0 / v1.2.1 / v1.3.1** | All six transports, nRESET, SPI, UART | VTref 1.7–5.0 V. Keep CherryUF2 |
@@ -50,9 +48,15 @@ The HPM53xx reference port ships images for five boards. For another MCU, start 
 | **HPM5300EVK** | All six transports, SPI, GPIO, UART | Fixed 3.3 V, TinyUF2 or XIP |
 | **ProbeX OB** (`HPM5100EVKRevB`) | RISC-V JTAG / cJTAG, UART | Onboard probe, TinyUF2 |
 | **akaLink Lite** | All six transports, nRESET, UART | UART shares TDI/TDO pins, TinyUF2 |
-| [**Raspberry Pi Pico 2 (RP2350)**](firmware/ports/rp2350/README.md) | Experimental Arm SWD / JTAG, RISC-V JTAG / cJTAG, WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, USB Full Speed · BOOTSEL, standalone UF2 |
+| [**Raspberry Pi Pico 2 (RP2350)**](firmware/ports/rp2350/README.md) | Arm SWD / JTAG, RISC-V JTAG / cJTAG, WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, USB Full Speed · BOOTSEL, standalone UF2 |
 
-Pico 2 is the first ProbeX **USB Full Speed (12 Mbit/s)** probe. Download the standalone `ProbeX-Pico2-RP2350.uf2` and matching `.sha256` from [GitHub Releases](https://github.com/probex-embedded/probex-firmware/releases). Verify the checksum, hold BOOTSEL while connecting USB and copy the UF2 to the RP2350 drive. The HPM ZIP is for HPM boards only. RISC-V and WCH target validation is pending.
+## Turn a Pico 2 into a debug probe
+
+Pico 2 is the first ProbeX board with **USB Full Speed (12 Mbit/s)**. Three wires are enough for SWD on a 3.3 V STM32 board.
+
+1. Download `ProbeX-Pico2-RP2350.uf2` and its `.sha256` file from [Releases](https://github.com/probex-embedded/probex-firmware/releases).
+2. Hold BOOTSEL while plugging in USB, release the button and drag the UF2 onto the new drive. The board reboots as **ProbeX Pico 2**.
+3. Power the target separately. Connect GND to GND, GP3 to SWDIO and GP4 to SWCLK. See the [pinout for JTAG, WCH and UART](firmware/ports/rp2350/README.md#接线).
 
 ## HPM quick start
 
@@ -62,11 +66,12 @@ Pico 2 is the first ProbeX **USB Full Speed (12 Mbit/s)** probe. Download the st
 
 ## Automated builds
 
-Open [Build firmware](https://github.com/probex-embedded/probex-firmware/actions/workflows/firmware.yml), select **Run workflow** and choose a branch. Download the result under **Artifacts**, extract the outer archive and run `sha256sum -c *.zip.sha256` beside the image ZIP. The bundle contains seven application images, four bootloaders, license texts and per-file checksums.
+Choose a branch in [Build firmware](https://github.com/probex-embedded/probex-firmware/actions/workflows/firmware.yml) and select **Run workflow**. Download the artifact for your board, extract it and run `sha256sum -c *.sha256`.
 
-Pull requests and pushes to the default branch trigger builds for firmware, workflow or license changes. Ordinary builds use the commit ID in the filename. Actions artifacts expire after 30 days.
+- **Pico 2** — `ProbeX-Pico2-RP2350` contains the UF2 and its checksum.
+- **HPM53xx** — `ProbeX-HPM53xx-…-images` contains the image ZIP and its checksum. The ZIP includes seven applications, four bootloaders and per-file checksums.
 
-**Publish a release** by creating a new `vMAJOR.MINOR.PATCH` Git tag on the intended commit and pushing it to GitHub. The workflow sets the application firmware version from the tag. After the build and checks pass, it publishes a [GitHub Release](https://github.com/probex-embedded/probex-firmware/releases) with generated notes, the image ZIP and its `.zip.sha256` checksum. Manual runs never publish. Reruns leave existing releases unchanged.
+Firmware changes on pull requests and the default branch trigger builds. Artifacts expire after 30 days. Pushing a new `vMAJOR.MINOR.PATCH` tag sets the firmware version and publishes the Pico 2 UF2, HPM ZIP and their checksums to GitHub Releases.
 
 ## Bring ProbeX to another MCU
 

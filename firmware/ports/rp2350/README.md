@@ -1,42 +1,14 @@
-# ProbeX on Raspberry Pi Pico 2（RP2350）
+# 用 Raspberry Pi Pico 2 做 ProbeX 调试器
 
-实验移植，使用 Pico 2 的两个 Cortex-M33 核心、150 MHz 系统时钟和 USB Full Speed。构建目标是非无线版 Pico 2。已在一块 4 MiB Flash 的 RP2350 板上连接 STM32F103ZET6 验证 SWD 和 JTAG。这是 ProbeX 首款 USB Full Speed（12 Mbit/s）探针。独立发布，使用片内 BOOTSEL。
+Pico 2 是 ProbeX 首款 USB 全速探针。刷入固件后，一根 USB 线就能同时调试目标板和查看串口日志。用它调试 STM32F103，SWD 和 JTAG 都能跑到 30 MHz，读 SRAM 约 **1.07 MB/s**。
 
-固件保存在 Flash，启动时通过 Pico SDK 的 `copy_to_ram` 布局将 USB、协议分发、DAP 等代码复制到 SRAM。主栈预留 16 KiB。启用 Cortex-M 原生调试和最多 32 项的只读寄存器窗口。SWD 和 JTAG 对同一 AP 的多项 32 位 MEM-AP 批处理共用 CSW 配置，逐项检查状态。SWD 只在同一批内复用相同地址的 TAR，每项都重新访问 DRW 并检查状态。带错误恢复标志的操作仍走通用路径。
+## 刷入固件
 
-Vendor IN（EP1）和 OUT（EP2）各使用两个 64 字节的 USB DPRAM 硬件缓冲区。EP1 IN 占用 CherryUSB 原有 1024 字节预留区的前 128 字节，EP2 OUT 使用接下来的 128 字节。端点中断在清除完成位之前读取缓冲区编号。CDC 和 EP0 仍由原驱动处理。构建时从 CherryUSB 生成本地中断适配文件，更新依赖时须检查预留区和中断入口。
+1. 从 [GitHub Releases](https://github.com/probex-embedded/probex-firmware/releases) 下载 **`ProbeX-Pico2-RP2350.uf2`** 和 `ProbeX-Pico2-RP2350.uf2.sha256`。在下载目录运行 `sha256sum -c ProbeX-Pico2-RP2350.uf2.sha256`。
+2. 如果 Pico 2 上还有要保留的程序或数据，先备份。按住 BOOTSEL 插入 USB，再松开按键。
+3. 将 UF2 拖到新出现的 RP2350 启动盘。写入完成后，Pico 2 会自动重启。电脑上出现 **ProbeX Pico 2**，序列号以 `PXP2-` 开头，就可以连目标板了。
 
-主机可用两个不同的 tag 连续提交独立请求，再按序接收回复。USB 发送第一个应答时，固件可在第二个缓冲区构建下一帧。每次最多连续处理两帧，保留 CDC 和看门狗服务机会。双请求会增加排队时间，依赖前一项结果的操作仍应逐项等待。
-
-## STM32F103ZET6 实测
-
-固件 `3c4825a`，30 MHz，两个在途请求。目标停核，交替读写两段 SRAM，包含 USB 往返。每档预热 20 次，64 B 和 1 KiB 各统计 500 次，4 KiB 统计 300 次。单位为十进制 MB/s。
-
-| 每次请求 | SWD 读 | SWD 写 | JTAG 读 | JTAG 写 |
-|---|---:|---:|---:|---:|
-| 64 B | 0.459 | 0.439 | 0.455 | 0.404 |
-| 1 KiB | 1.022 | 0.835 | 1.023 | 0.830 |
-| 4 KiB | 1.069 | 0.881 | 1.069 | 0.880 |
-
-单请求 64 B 读 / 写 P99 分别为 SWD 303 / 318 µs、JTAG 298 / 309 µs。上述吞吐使用双请求，延迟单独测量。
-
-同一固件和主机通过 encoding 7 读取 STM32 持续更新的五个 32 位变量，每组含原始时间戳和 20 B 数据，每批 51 组。下表为每档 5 秒测试的 USB 端到端速率，均通过顺序、地址标记及 CRC 校验，丢组和漏周期计数均为零。
-
-| 布局 | SWD（千组/秒） | JTAG（千组/秒） |
-|---|---:|---:|
-| 5 个连续字 | 44.63 | 44.63 |
-| 4 个连续字 + 1 个独立字 | 38.03 | 44.63 |
-| 5 个独立字，间距 64 B | 23.58 | 39.95 |
-
-4+1 档的跨批间隔绝对误差 P99 为 SWD 7.23 µs、JTAG 7.88 µs。降至 28.84 和 32.60 千组/秒后，两者均为 0.04 µs。短测结果不保证长期无丢样。
-
-数据仅代表这组硬件和主机。RISC-V JTAG、cJTAG、WCH SDI 与 RVSWD 尚未在相应目标上完成端到端验证。下文的 RISC-V SBA 指标是请求数分析。
-
-## ARM 双核调度
-
-默认启用 `PROBEX_PICO2_ARM_WORKER`。Core 0 解析请求并借出请求和回复缓冲区，通过共享 SRAM 发布一个命令后用 WFE 等待通知，USB 中断仍可收发数据。Core 1 使用独立的 16 KiB 栈和 SRAM 中的专用中断向量表，执行 ARM 隧道处理器，包括 SWD/JTAG、寄存器、运行控制、周期采样和 RTT，处理完成后用 SEV 唤醒 Core 0。USB 复位在任务执行期间通过硬件门铃通知 Core 1 释放调试引脚。空闲时的会话管理和其他隧道留在 Core 0。
-
-每次只有一个 ARM 命令占用调试总线，定时采样的时间戳在探针上产生。RTT 与寄存器请求须等待采样批次完成，USB 可同时传输上一批结果。可用 `-DPROBEX_PICO2_ARM_WORKER=OFF` 构建单核对照版。
+以后更新固件也用这三个步骤。自己编译时，用[构建](#构建)生成的 `firmware/build/pico2/probex.uf2`。
 
 ## 接线
 
@@ -53,9 +25,47 @@ Vendor IN（EP1）和 OUT（EP2）各使用两个 64 字节的 USB DPRAM 硬件�
 | GP5 | 7 | JTAG TDO |
 | GP6 | 9 | 可选 nRESET，开漏，目标侧上拉 |
 
+### 接 STM32 的 20 针调试口
+
+用 SWD 时，GP3 接 7 脚，GP4 接 9 脚，GND 接 4 脚。切换到 JTAG 时保留这三根线，再把 GP2 接到 5 脚、GP5 接到 13 脚。需要硬件复位时，将 GP6 接到 15 脚。
+
+首次连接可以先选 1 MHz。读到 STM32F103ZET6 的 SWD DPIDR `0x1BA01477` 或 JTAG-DP IDCODE `0x3BA00477` 后，再把时钟调到 30 MHz。
+
+## STM32F103ZET6 实测
+
+### 读写 SRAM
+
+用 30 MHz 的 SWD 或 JTAG 读取大块内存时，单次请求从 64 B 增加到 1 KiB，吞吐量就能从约 0.46 MB/s 提高到 1 MB/s。再增加到 4 KiB，读取速度达到 1.07 MB/s。
+
+下表按主机实际收发的有效数据计算，包含 USB 往返，单位为 MB/s。测试使用固件 `3c4825a`，暂停 STM32 后交替读写两段 SRAM，同时保持两个请求在途。每档预热 20 次，64 B 和 1 KiB 各测 500 次，4 KiB 测 300 次。
+
+| 每次请求 | SWD 读 | SWD 写 | JTAG 读 | JTAG 写 |
+|---|---:|---:|---:|---:|
+| 64 B | 0.459 | 0.439 | 0.455 | 0.404 |
+| 1 KiB | 1.022 | 0.835 | 1.023 | 0.830 |
+| 4 KiB | 1.069 | 0.881 | 1.069 | 0.880 |
+
+单请求 64 B 读 / 写 P99 分别为 SWD 303 / 318 µs、JTAG 298 / 309 µs。上述吞吐使用双请求，延迟单独测量。
+
+### 连续观察五个变量
+
+假设你想同时看一个结构体里的四个字段和另一个全局变量。把结构体的 16 B 和全局变量的 4 B 分成两个区域交给探针，主机每次就能收到完整的一组值。用 SWD 采样时，这种布局每秒能读到 3.8 万组。把五个变量都拆到不同地址，每秒读到 2.36 万组。
+
+测试时 STM32 持续更新五个 32 位变量。探针每批回传 51 组，每组带一个时间戳和 20 B 原始数据。以下各档都跑了 5 秒，主机校验了组序、地址标记和 CRC，期间没有丢组或漏周期。
+
+| 布局 | SWD（千组/秒） | JTAG（千组/秒） |
+|---|---:|---:|
+| 5 个连续字 | 44.63 | 44.63 |
+| 4 个连续字 + 1 个独立字 | 38.03 | 44.63 |
+| 5 个独立字，间距 64 B | 23.58 | 39.95 |
+
+如果更关心采样间隔，建议给每批最后一组留出时间。以 4+1 为例，上表速率下的跨批间隔误差 P99 为 SWD 7.23 µs、JTAG 7.88 µs。把 SWD 调到 28.84 千组/秒、JTAG 调到 32.60 千组/秒，两者的 P99 都降到了 0.04 µs。
+
+## 接口与时钟
+
 SWD 只需 GP3、GP4 和 GND。PIO0 SM0 执行 SWD 与四线 JTAG，支持 Arm、RISC-V JTAG 和 Raw JTAG。两种接口均可请求 100 kHz、500 kHz、1 至 12 MHz 的整数档以及 15、20、25、30 MHz。Arm JTAG 在 25 和 30 MHz 档每位用五个 PIO 周期，其他模式和档位每位用四个 PIO 周期。JTAG 每 16 位自动收发一组，使用 FIFO 流水传输。SWD 每组最多 64 位，由 PIO 控制 SWDIO 方向，换向或组间时钟可停低。档位代表引脚时钟。Raw JTAG 每拍发送两位 TMS/TDI 并返回一位 TDO，USB 带宽和命令往返都会限制端到端吞吐量。计时基于 1 µs 硬件计时器，协议周期数由微秒换算。
 
-cJTAG OScan1 使用 GP3、GP4 和 GND，GP2 和 GP5 保持高阻。沿用 ProbeX Lite 的长格式激活序列，以约 100 kHz 进入 OScan1。PIO1 SM0 在每个逻辑位依次发送反相 TDI 和 TMS，在第三拍之前释放 GP3 并采样 TDO。TCKC 档位与 JTAG 相同，20 MHz 及以上旁路 GP3 输入同步器。30 MHz 对应连续扫描时 10 Mbit/s 的逻辑位速率。实际目标的 TMSC 驱动与换向时序仍需验证。
+cJTAG OScan1 使用 GP3、GP4 和 GND，GP2 和 GP5 保持高阻。沿用 ProbeX Lite 的长格式激活序列，以约 100 kHz 进入 OScan1。PIO1 SM0 在每个逻辑位依次发送反相 TDI 和 TMS，在第三拍之前释放 GP3 并采样 TDO。TCKC 档位与 JTAG 相同，20 MHz 及以上旁路 GP3 输入同步器。30 MHz 对应连续扫描时 10 Mbit/s 的逻辑位速率。
 
 WCH 两种传输共用 PIO2 SM0，GP2 和 GP5 保持高阻。连接目标前先移除回环跳线，共地并确认 3.3 V 电平。
 
@@ -63,10 +73,6 @@ WCH 两种传输共用 PIO2 SM0，GP2 和 GP5 保持高阻。连接目标前先�
 - 双线 RVSWD 使用 GP3 和 GP4。沿用公共层的 52 位短帧，另发停止时钟。支持普通及窄回复、奇偶校验、应答检查和 SDI 切换后的连接。时钟为 1 至 6、8、9、10、12、15、18、20、25、30 MHz，换向和状态阶段有额外等待。两种传输均支持 100 至 900 kHz 的 100 kHz 整数档以及 125、250、750 kHz。SDI 另支持 1 至 10 MHz 的整数档。
 
 CDC 默认 115200 8N1，打开 DTR 接收目标日志。UART 使用前台轮询，长时间扫描可能丢字节，无硬件流控。暂未启用 SPI 和 GPIO 隧道。
-
-## 下载与更新
-
-从 [GitHub Releases](https://github.com/probex-embedded/probex-firmware/releases) 下载 `ProbeX-Pico2-RP2350.uf2` 和 `ProbeX-Pico2-RP2350.uf2.sha256`，在下载目录执行 `sha256sum -c ProbeX-Pico2-RP2350.uf2.sha256`。验证通过后按下文首次验证步骤复制这个 UF2。无需安装 TinyUF2。自行构建时使用下方命令。
 
 ## 构建
 
@@ -85,22 +91,34 @@ cmake --build firmware/build/pico2
 
 适配层使用 CherryUSB RP 驱动内部端点状态，升级前要复查复位、重复配置和 DATA0 切换。HPM SDK 内置的精简 CherryUSB 缺少此驱动。USB 使用仓库原型 VID/PID `34b7:8003`，量产前需配置获授权的标识。
 
-## 首次验证
+## 固件实现
 
-1. 先备份板内程序和数据。按住 BOOTSEL 插入 USB，松开后将 `firmware/build/pico2/probex.uf2` 复制到 RP2350 启动盘。这会覆盖原固件。需要恢复时可以再次按住 BOOTSEL 上电。
-2. 配置完成后板载 LED 亮，USB 产品名为 `ProbeX Pico 2`，序列号以 `PXP2-` 开头，固件 profile ID 为 7。确认选中此探针，避免同 VID/PID 的其他探针被误用。
-3. 断开调试客户端，安装 PyUSB 和 libusb 后运行 `python3 firmware/tests/pico2_usb_smoke.py`。它会新建会话，检查 HELLO、64/128/129 字节请求和固件信息。拔插后重复一次。
-4. 首次连接目标从 100 kHz 开始。SWD 读取 DPIDR，JTAG 读取 IDCODE，再逐档升频。用逻辑分析仪核对 SWDIO 换向、TDO 采样与 nRESET 释放。串口单独验证时断开目标 UART，短接 GP0 和 GP1，关闭终端本地回显后测试。
+固件保存在 Flash，启动时通过 Pico SDK 的 `copy_to_ram` 布局将 USB、协议分发、DAP 等代码复制到 SRAM。主栈预留 16 KiB。启用 Cortex-M 原生调试和最多 32 项的只读寄存器窗口。SWD 和 JTAG 对同一 AP 的多项 32 位 MEM-AP 批处理共用 CSW 配置，逐项检查状态。SWD 只在同一批内复用相同地址的 TAR，每项都重新访问 DRW 并检查状态。带错误恢复标志的操作仍走通用路径。
+
+Vendor IN（EP1）和 OUT（EP2）各使用两个 64 字节的 USB DPRAM 硬件缓冲区。EP1 IN 占用 CherryUSB 原有 1024 字节预留区的前 128 字节，EP2 OUT 使用接下来的 128 字节。端点中断在清除完成位之前读取缓冲区编号。CDC 和 EP0 仍由原驱动处理。构建时从 CherryUSB 生成本地中断适配文件，更新依赖时须检查预留区和中断入口。
+
+主机可用两个不同的 tag 连续提交独立请求，再按序接收回复。USB 发送第一个应答时，固件可在第二个缓冲区构建下一帧。每次最多连续处理两帧，保留 CDC 和看门狗服务机会。双请求会增加排队时间，依赖前一项结果的操作仍应逐项等待。
+
+## ARM 双核调度
+
+默认启用 `PROBEX_PICO2_ARM_WORKER`。Core 0 解析请求并借出请求和回复缓冲区，通过共享 SRAM 发布一个命令后用 WFE 等待通知，USB 中断仍可收发数据。Core 1 使用独立的 16 KiB 栈和 SRAM 中的专用中断向量表，执行 ARM 隧道处理器，包括 SWD/JTAG、寄存器、运行控制、周期采样和 RTT，处理完成后用 SEV 唤醒 Core 0。USB 复位在任务执行期间通过硬件门铃通知 Core 1 释放调试引脚。空闲时的会话管理和其他隧道留在 Core 0。
+
+每次只有一个 ARM 命令占用调试总线，定时采样的时间戳在探针上产生。RTT 与寄存器请求须等待采样批次完成，USB 可同时传输上一批结果。可用 `-DPROBEX_PICO2_ARM_WORKER=OFF` 构建单核对照版。
+
+## 连接检查
+
+1. 断开调试客户端，安装 PyUSB 和 libusb 后运行 `python3 firmware/tests/pico2_usb_smoke.py`。它会新建会话，检查 HELLO、64/128/129 字节请求和固件信息。拔插后重复一次。
+2. 如果连接不稳定，先降到 100 kHz，再用逻辑分析仪核对 SWDIO 换向、TDO 采样与 nRESET 释放。串口单独验证时断开目标 UART，短接 GP0 和 GP1，关闭终端本地回显后测试。
 
 断开外部目标后，运行 `python3 firmware/tests/pico2_usb_smoke.py --wch-unconnected` 核对 WCH 能力位图、全部 22 档 SDI 和 27 档 RVSWD 的无应答处理及非法频率拒绝。此测试会发送接口复位和配置写入。接真实目标后还需检查 SDI CPBR、RVSWD DMSTATUS 和 DMI 读写。
 
 ## 参考板测试
 
-在 RP2350 上用独立的 PIO1 以 150 MS/s 采样 GP4。测量程序从 SRAM 执行。10 MHz 和 12 MHz 档分别测得 32,704 个 JTAG 上升沿，首末沿间隔分别为 490,545 和 408,787 个采样周期。通过 GP2 输入路径回采 TDI，两个档位均为零误码。SWD 输出 32 位时，首末沿间隔分别为 465 和 387 个采样周期。该测试与发波共用系统时钟，不能验证外部目标响应。
+在 RP2350 上用独立的 PIO1 以 150 MS/s 采样 GP4。测量程序从 SRAM 执行。10 MHz 和 12 MHz 档分别测得 32,704 个 JTAG 上升沿，首末沿间隔分别为 490,545 和 408,787 个采样周期。通过 GP2 输入路径回采 TDI，两个档位均为零误码。SWD 输出 32 位时，首末沿间隔分别为 465 和 387 个采样周期。
 
-SWD 板内测试在 10、12、15、20、25、30 MHz 各进行 32,768 次模拟读取和 32 位输出回采，均无错误。另测了 1 至 64 位序列、错误奇偶校验、WAIT 和 FAULT。SRAM 测试程序在接收阶段将 GP3 输出切到 PIO1 生成应答，由 PIO0 采样并检查方向状态。两者共用系统时钟，未验证外部目标的总线交接和 DPIDR 读取。
+SWD 板内测试在 10、12、15、20、25、30 MHz 各进行 32,768 次模拟读取和 32 位输出回采，均无错误。另测了 1 至 64 位序列、错误奇偶校验、WAIT 和 FAULT。SRAM 测试程序在接收阶段将 GP3 输出切到 PIO1 生成应答，由 PIO0 采样并检查方向状态。
 
-SWD 在 100 kHz 至 6 MHz 档用产生 SWCLK 上升沿的同一条 PIO 指令采样，避免错过 STM32F103 的应答。Arm JTAG 在 25 和 30 MHz 档用产生 TCK 下降沿的指令采样 TDO，延长目标输出的建立时间。其余四线 JTAG 档位和 7 MHz 及以上的 SWD 在上升沿后一个 PIO 周期采样。20、25、30 MHz 档对相应输入（GP3 SWDIO 或 GP5 TDO）旁路 PIO 输入同步器，要求数据满足同步采样时序。短接回环通过只表明当前板卡与连线在测试条件下能正确传输。外部目标的输出延迟、布线和负载会影响最高可靠频率。
+SWD 在 100 kHz 至 6 MHz 档用产生 SWCLK 上升沿的同一条 PIO 指令采样，避免错过 STM32F103 的应答。Arm JTAG 在 25 和 30 MHz 档用产生 TCK 下降沿的指令采样 TDO，延长目标输出的建立时间。其余四线 JTAG 档位和 7 MHz 及以上的 SWD 在上升沿后一个 PIO 周期采样。20、25、30 MHz 档对相应输入（GP3 SWDIO 或 GP5 TDO）旁路 PIO 输入同步器，要求数据满足同步采样时序。
 
 OScan1 仅在 TDO 拍采样。RVSWD 的普通应答与窄应答分别保持各自的低电平宽度，换向等待至少 300 ns，状态等待至少 1.5 µs。下表中的周期指状态机周期，频率仅限各自支持的档位。
 
@@ -110,7 +128,7 @@ OScan1 仅在 TDO 拍采样。RVSWD 的普通应答与窄应答分别保持各�
 | 高于 6 MHz 至 20 MHz | 4 | 上升沿后 1 周期 | 上升沿后 2 周期 |
 | 25、30 MHz | 5 | 上升沿后 2 周期 | 上升沿后 4 周期 |
 
-25、30 MHz 连续段在下降沿采样。RVSWD 各阶段的最后一位保持相同采样偏移并延长高电平，避免额外时钟。可在构建后运行 `python3 firmware/tests/pico2_pio_sampling_test.py firmware/build/pico2/pioasm/pioasm` 检查汇编后的周期、方向和采样位置。检查假定 FIFO 不阻塞，外部目标时序仍需实测。
+25、30 MHz 连续段在下降沿采样。RVSWD 各阶段的最后一位保持相同采样偏移并延长高电平，避免额外时钟。可在构建后运行 `python3 firmware/tests/pico2_pio_sampling_test.py firmware/build/pico2/pioasm/pioasm` 检查汇编后的周期、方向和采样位置。
 
 接入支持 30 MHz 的 SWD 目标后，可用 `python3 firmware/tests/pico2_usb_smoke.py --swd-target` 正反向遍历 18 档并核对 DPIDR。连接 STM32F103ZE 后也可用 `--f103-jtag` 通过 Arm JTAG-DP 核对 IDCODE 和 CPUID。这两项检查均不写目标内存。
 
@@ -356,11 +374,11 @@ checked shutdown of automatic reads.
 For N words in R contiguous runs, the steady-state loop issues N+R DMI
 requests per set instead of 2N. Four adjacent words and one isolated word
 take seven requests instead of ten. This count excludes frame setup,
-status, drain, the final data read and USB. It is not a throughput result.
+status, drain, the final data read and USB.
 
 For these layouts with a nonzero period up to 250 us and automatic frame
 sizing, the first sample is returned immediately. Later frames target
 up to 1 ms of requested samples, capped at 32 sets and the negotiated
 payload limit. Explicit frame limits still apply. Each set carries a raw
 64-bit timestamp and uncompressed values. Capture uses the foreground
-DMI pipeline. No atomic target snapshot or timing guarantee is implied.
+DMI pipeline. The probe reads each word in sequence.

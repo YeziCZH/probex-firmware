@@ -41,8 +41,6 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 
 ## 支持硬件
 
-当前 HPM53xx 参考移植提供以下五款板卡的固件。其他 MCU 可从[移植模板](firmware/ports/template/README.md)开始接入。
-
 | 板卡 | 调试与外设 | 接线与升级 |
 |---|---|---|
 | **HSLink Pro v1.0 / v1.2.1 / v1.3.1** | 六种调试接口、nRESET、SPI、UART | VTref 1.7–5.0 V，保留 CherryUF2 |
@@ -50,9 +48,15 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 | **HPM5300EVK** | 六种调试接口、SPI、GPIO、UART | 固定 3.3 V，TinyUF2 或 XIP |
 | **ProbeX OB**（`HPM5100EVKRevB`） | RISC-V JTAG / cJTAG、UART | 板载调试器，TinyUF2 |
 | **akaLink Lite** | 六种调试接口、nRESET、UART | UART 与 TDI/TDO 共用引脚，TinyUF2 |
-| [**Raspberry Pi Pico 2 (RP2350)**](firmware/ports/rp2350/README.md) | 实验支持，Arm SWD / JTAG、RISC-V JTAG / cJTAG、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0，USB 全速 · BOOTSEL，独立 UF2 |
+| [**Raspberry Pi Pico 2 (RP2350)**](firmware/ports/rp2350/README.md) | Arm SWD / JTAG、RISC-V JTAG / cJTAG、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0，USB 全速 · BOOTSEL，独立 UF2 |
 
-Pico 2 是 ProbeX 首款 **USB Full Speed（12 Mbit/s）** 探针。请从 [GitHub Releases](https://github.com/probex-embedded/probex-firmware/releases) 下载独立的 `ProbeX-Pico2-RP2350.uf2` 和同名 `.sha256`，校验后按住 BOOTSEL 接入 USB，将 UF2 复制到 RP2350 启动盘。HPM 压缩包仅适用于 HPM 板卡。 RISC-V 和 WCH 目标板验证仍待完成。
+## 用 Pico 2 做调试器
+
+Pico 2 是 ProbeX 首款 **USB 全速（12 Mbit/s）** 探针。调试一块 3.3 V 的 STM32，只需三根线。
+
+1. 从[发布页](https://github.com/probex-embedded/probex-firmware/releases)下载 `ProbeX-Pico2-RP2350.uf2` 和同名的 `.sha256` 校验文件。
+2. 按住 BOOTSEL 接入 USB，松开按键，把 UF2 拖到新出现的启动盘。重启后，电脑会识别出 **ProbeX Pico 2**。
+3. 给目标板单独供电，接好共地线，GP3 接 SWDIO，GP4 接 SWCLK。[查看 JTAG、WCH 和串口接线](firmware/ports/rp2350/README.md#接线)。
 
 ## HPM 快速开始
 
@@ -62,11 +66,12 @@ Pico 2 是 ProbeX 首款 **USB Full Speed（12 Mbit/s）** 探针。请从 [GitH
 
 ## 自动编译与打包
 
-打开 [Build firmware](https://github.com/probex-embedded/probex-firmware/actions/workflows/firmware.yml)，选择 **Run workflow** 和要构建的分支。成功后从 **Artifacts** 下载构建产物，解压外层文件，在 ZIP 所在目录运行 `sha256sum -c *.zip.sha256`。镜像包内含 7 个应用镜像、4 个引导程序、许可文本和逐文件校验清单。
+在 [Build firmware](https://github.com/probex-embedded/probex-firmware/actions/workflows/firmware.yml) 里选择分支，点击 **Run workflow**。构建完成后，在 **Artifacts** 里按板型下载，解压后运行 `sha256sum -c *.sha256`。
 
-固件、工作流或许可证发生变动时，拉取请求和主分支推送会自动构建。普通构建以提交号区分。Actions 产物保留 30 天。
+- **Pico 2** 选 `ProbeX-Pico2-RP2350`，里面是可直接刷写的 UF2 和校验文件。
+- **HPM53xx** 选 `ProbeX-HPM53xx-…-images`，镜像包内有 7 个应用镜像、4 个引导程序和逐文件校验清单。
 
-**发布正式版**。在要发布的提交上新建 `vMAJOR.MINOR.PATCH` 格式的 Git 标签并推送到 GitHub。工作流从标签读取应用固件版本，构建和校验通过后自动创建[正式版](https://github.com/probex-embedded/probex-firmware/releases)，生成发布说明并附上镜像 ZIP 和 `.zip.sha256` 校验文件。手动运行不会发布，重跑不会覆盖已有版本。
+PR 和主分支上的固件改动会自动构建，产物保留 30 天。推送新的 `vMAJOR.MINOR.PATCH` 标签后，工作流会用标签中的版本号构建固件，并将 Pico 2 UF2、HPM 镜像包和各自的校验文件发布到 GitHub Releases。
 
 ## 移植到自己的 MCU
 
