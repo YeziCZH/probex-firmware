@@ -138,7 +138,7 @@ SDI 配置频率为 100 kHz 至 10 MHz 的时序基准，每位占 12 个周期�
 With PROBEX_PICO2_ARM_WORKER enabled, select SWD or JTAG first. Send ARM
 opcode 0x10 once via exchange_stream_into. The little-endian request body
 is Hz:u32 (30000000), AP:u8, aligned address:u32, sample count:u32
-(256 to 5999872 in multiples of 256), encoding:u8 (0 raw, 1 adaptive).
+(256 to 5999872 in multiples of 256), encoding:u8 (0 raw, 1 timing, 2 timing + adaptive values).
 Each read is one fixed-address MEM-AP word. The stream owns the bus until
 the terminal frame or session reset. Check terminal status before using data.
 
@@ -157,3 +157,16 @@ Successful stream bodies excluding opcode and status are distinguished by length
 * 12 terminal bytes contain three u32 counters for total reads, discarded
   reads and missed time slots. Time slots = total reads + missed slots.
   Check index gaps against discarded reads. Never join timestamps across gaps.
+
+Encoding 2 additionally permits a body of 336–1286 bytes. The first three
+little-endian u32 fields are index, timestamp and word for sample 0. Byte
+12 selects the predictor (0 ZigZag of modulo-32-bit difference, 1 XOR
+with previous word). Bytes 13–76 contain two-bit tags, low bits first.
+Tag i selects the number of bytes (0/1/2/4) used by sample i's encoded
+change, with tag 0 reserved as zero. Changes start at offset 77 in little
+endian. The last 259 bytes are 255 timing residuals followed by the IEEE
+CRC32 of the reconstructed 2052-byte raw layout. Core 0 chooses the
+shorter predictor independently for each block, breaking ties in favor of
+ZigZag. It falls back to the 1287-byte timing layout if packing does not
+save bytes, or to raw if any timing residual cannot fit. Always check
+length before decoding and verify the CRC for packed blocks.

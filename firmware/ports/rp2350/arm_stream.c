@@ -19,7 +19,7 @@ static atomic_uint published, consumed;
 static atomic_bool running, cancel;
 static uint32_t count, dropped, missed;
 static uint8_t ap;
-static bool compact;
+static uint8_t encoding;
 static probex_status_t result, abort_reason;
 static const probex_stream_ops_t ops;
 
@@ -48,23 +48,83 @@ static void reset(void *ctx)
     arm_worker_release();
 }
 
-/* Encode only timing residuals. Keep the original 32-bit target words.
- * A single out-of-range interval selects the raw layout for this block. */
+/* IEEE CRC32 of the uncompressed block for end-to-end decoder checks. */
+static uint32_t block_crc(const block_t *b)
+{
+    const uint8_t *bytes = (const uint8_t *)b;
+    uint32_t crc = UINT32_MAX;
+    for (unsigned i = 0; i < sizeof(*b); ++i) {
+        crc ^= bytes[i];
+        for (unsigned bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ (0xedb88320U & (0U - (crc & 1U)));
+    }
+    return ~crc;
+}
+
+static uint32_t change(uint32_t prev, uint32_t next, bool use_xor)
+{
+    if (use_xor)
+        return prev ^ next;
+    uint32_t delta = next - prev;
+    return (delta << 1) ^ (0U - (delta >> 31));
+}
+
+/* Core 0 only. Each changed word uses a byte-width tag in a packed
+ * two-bit table (0/1/2/4 bytes). Select the cheaper predictor per block.
+ * Keep legacy layouts whenever packing would not save space. */
+static unsigned tag(uint32_t v)
+{
+    return !v ? 0 : v <= 0xff ? 1 : v <= 0xffff ? 2 : 3;
+}
+
+static unsigned bytes_for(unsigned t)
+{
+    return t == 3 ? 4 : t;
+}
+
+static uint16_t pack_values(uint8_t *dst, const block_t *b)
+{
+    unsigned costs[2] = {0};
+    for (unsigned i = 1; i < batch; ++i) {
+        for (unsigned k = 0; k < 2; ++k)
+            costs[k] += bytes_for(tag(change(b->records[i-1][1], b->records[i][1], k)));
+    }
+    const bool use_xor = costs[1] < costs[0];
+    enum { table = 13, data = table + batch / 4, tail = batch - 1 + 4 };
+    if (data + costs[use_xor] + tail >= 8 + batch * 5 - 1)
+        return 0;
+    probex_store_le32(dst + 8, b->records[0][1]);
+    dst[12] = use_xor;
+    memset(dst + table, 0, batch / 4);
+    unsigned pos = data;
+    for (unsigned i = 1; i < batch; ++i) {
+        uint32_t v = change(b->records[i-1][1], b->records[i][1], use_xor);
+        unsigned t = tag(v);
+        dst[table + i / 4] |= (uint8_t)(t << (2 * (i % 4)));
+        for (unsigned j = 0; j < bytes_for(t); ++j)
+            dst[pos++] = (uint8_t)(v >> (8 * j));
+    }
+    probex_store_le32(dst + pos + batch - 1, block_crc(b));
+    return pos;
+}
+
 static uint16_t encode(uint8_t *dst, const block_t *b)
 {
-    if (compact) {
+    if (encoding) {
         probex_store_le32(dst, b->first);
         probex_store_le32(dst + 4, b->records[0][0]);
+        unsigned pos = encoding == 2 ? pack_values(dst, b) : 0;
         for (unsigned i = 0; i < batch; ++i) {
-            probex_store_le32(dst + 8 + i * 4, b->records[i][1]);
+            if (!pos)
+                probex_store_le32(dst + 8 + i * 4, b->records[i][1]);
             if (i) {
                 uint32_t dt = (b->records[i][0] - b->records[i - 1][0]) & mask;
                 if (dt < period - 128 || dt >= period + 128)
                     goto raw;
-                dst[8 + batch * 4 + i - 1] = (uint8_t)(dt - period);
+                dst[(pos ? pos : 8 + batch * 4) + i - 1] = (uint8_t)(dt - period);
             }
         }
-        return 8 + batch * 5 - 1;
+        return pos ? pos + batch - 1 + 4 : 8 + batch * 5 - 1;
     }
 raw:
     memcpy(dst, b, sizeof(*b));
@@ -115,8 +175,8 @@ void arm_stream_unregister(void) { probex_stream_unregister(&ops, NULL); }
 probex_status_t arm_stream_begin(const probex_session_t *session, const uint8_t *p)
 {
     count = probex_load_le32(p + 9);
-    compact = p[13] == 1;
-    if (p[13] > 1 || !count || count % batch || count > 6000000 || (p[5] & 3) ||
+    encoding = p[13];
+    if (encoding > 2 || !count || count % batch || count > 6000000 || (p[5] & 3) ||
         probex_load_le32(p) != 30000000 || probex_pal_cycles_hz() != 150000000)
         return PROBER_STATUS_INVALID_ARGUMENT;
     if (tunnel_response_limit(session) < sizeof(block_t))
