@@ -12,14 +12,16 @@
 | GP1 / UART0 RX | 2 | TX |
 | GND | 3 | GND |
 | GP2 | 4 | JTAG TDI |
-| GP3 | 5 | SWDIO / JTAG TMS |
-| GP4 | 6 | SWCLK / JTAG TCK |
+| GP3 | 5 | SWDIO / JTAG TMS / cJTAG TMSC |
+| GP4 | 6 | SWCLK / JTAG TCK / cJTAG TCKC |
 | GP5 | 7 | JTAG TDO |
 | GP6 | 9 | 可选 nRESET，开漏，目标侧上拉 |
 
 SWD 只需 GP3、GP4 和 GND。PIO0 SM0 执行 SWD 与四线 JTAG，支持 Arm、RISC-V JTAG 和 Raw JTAG。两种接口均可请求 100 kHz、500 kHz、1 至 12 MHz 的整数档以及 15、20、25、30 MHz。每位用四个 PIO 周期。JTAG 每 16 位自动收发一组，使用 FIFO 流水传输。SWD 每组最多 64 位，由 PIO 控制 SWDIO 方向，换向或组间时钟可停低。档位代表引脚时钟。Raw JTAG 每拍发送两位 TMS/TDI 并返回一位 TDO，USB 带宽和命令往返都会限制端到端吞吐量。计时基于 1 µs 硬件计时器，协议周期数由微秒换算。
 
-CDC 默认 115200 8N1，打开 DTR 接收目标日志。UART 使用前台轮询，长时间扫描可能丢字节，无硬件流控。暂未启用 cJTAG、WCH、SPI、GPIO 隧道和硬件定时采样。
+cJTAG OScan1 使用 GP3、GP4 和 GND，GP2 和 GP5 保持高阻。沿用 ProbeX Lite 的长格式激活序列，以约 100 kHz 进入 OScan1。PIO1 SM0 在每个逻辑位依次发送反相 TDI 和 TMS，在第三拍之前释放 GP3 并采样 TDO。TCKC 档位与 JTAG 相同，20 MHz 及以上旁路 GP3 输入同步器。30 MHz 对应连续扫描时 10 Mbit/s 的逻辑位速率。实际目标的 TMSC 驱动与换向时序仍需验证。
+
+CDC 默认 115200 8N1，打开 DTR 接收目标日志。UART 使用前台轮询，长时间扫描可能丢字节，无硬件流控。暂未启用 WCH、SPI、GPIO 隧道和硬件定时采样。
 
 ## 构建
 
@@ -59,11 +61,14 @@ SWD 和 JTAG 均在时钟上升后一个 PIO 周期采样。20、25、30 MHz 档
 python3 firmware/tests/pico2_usb_smoke.py --loopback
 ```
 
-用逻辑分析仪复测时共地，D0 接 GP4，D1 接 GP3，D2 接 GP2，D3 接 GP5。建议 500 MS/s、1.5 V 阈值，高速档可用 1 GS/s。按单次扫描首末上升沿计算线速，单独统计含 USB 往返的主机吞吐量。
+用逻辑分析仪复测时共地，D0 接 GP4，D3 接 GP3，其余通道按需接 GP2、GP5。建议 500 MS/s、1.5 V 阈值，高速档可用 1 GS/s。按单次扫描首末上升沿计算线速，单独统计含 USB 往返的主机吞吐量。
 
-不接目标时可用以下命令各发两秒测试波形。JTAG 每次扫描 8,192 位，TMS 保持高电平，TDI 每拍翻转。SWD 每次发送 8 组 64 位交替数据。脚本打印的速率包含 USB 往返时间。
+不接目标时，运行 `python3 firmware/tests/pico2_usb_smoke.py --oscan1` 检查 18 档激活、逃逸、重新进入、零位扫描与 16 种扫描长度。此测试只检查命令状态、响应长度和填充位。接入目标后还要验证 IDCODE 和 DTMCS。
+
+以下命令各发两秒测试波形，运行前断开目标。cJTAG 每次扫描 8,192 个逻辑位，依次遍历四种 TDI/TMS 组合。JTAG 每次扫描 8,192 位，TMS 保持高电平，TDI 每拍翻转。SWD 每次发送 8 组 64 位交替数据。脚本打印的速率包含 USB 往返时间。
 
 ```sh
 python3 firmware/tests/pico2_usb_smoke.py --wave jtag --mhz 30
 python3 firmware/tests/pico2_usb_smoke.py --wave swd --mhz 30
+python3 firmware/tests/pico2_usb_smoke.py --wave cjtag --mhz 30
 ```

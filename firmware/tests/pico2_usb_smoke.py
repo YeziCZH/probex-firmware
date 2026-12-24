@@ -43,11 +43,12 @@ def waveform(dev, mode, mhz):
     hz = mhz * 1000000
     tag = 7
     try:
-        if mode == "jtag":
-            request(dev, 6, 0x21, struct.pack("<II", 1, hz))
-            # Hold TMS high and toggle TDI on every clock.
-            packet = struct.pack("<BH", 0, 8192) + bytes([0xEE]) * 2048
-            tunnel, opcode, bits = 2, 2, 8192
+        if mode in ("jtag", "cjtag"):
+            request(dev, 6, 0x21, struct.pack("<II", 2 if mode == "cjtag" else 1, hz))
+            # OScan1 cycles through all four TDI/TMS pairs. JTAG holds TMS high.
+            pattern = 0xE4 if mode == "cjtag" else 0xEE
+            packet = struct.pack("<BH", 0, 8192) + bytes([pattern]) * 2048
+            tunnel, opcode, bits = (5 if mode == "cjtag" else 2), 2, 8192
         else:
             # Eight 64-bit SWJ_OUT records, no target attached.
             record = struct.pack("<BBBQ", 1, 9, 64, 0xAAAAAAAAAAAAAAAA)
@@ -57,13 +58,38 @@ def waveform(dev, mode, mhz):
         while time.monotonic() - start < 2:
             reply = request(dev, tag, opcode, packet, tunnel=tunnel)
             tag += 1
-            if mode == "jtag" and (len(reply) != 1026 or reply[:2] != b"\x00\x20"):
+            if mode in ("cjtag", "jtag") and (len(reply) != 1026 or reply[:2] != b"\x00\x20"):
                 raise RuntimeError("incomplete JTAG scan")
             if mode == "swd" and reply[:4] != b"\x08\x00\xff\xff":
                 raise RuntimeError(f"SWJ sequence failed: {reply.hex()}")
         elapsed = time.monotonic() - start
         print(f"{mode} {mhz} MHz, {tag - 7} bursts, "
               f"{(tag - 7) * bits / elapsed / 1e6:.3f} Mbit/s including USB round trips")
+    finally:
+        request(dev, tag + 1, 1, struct.pack("<BBBH", 2, 2, 0, 8180))
+
+
+def oscan1(dev):
+    """Exercise entry, escape, re-entry and partial FIFO groups with no target."""
+    tag = 6
+    try:
+        for hz in (100000, 500000, *(mhz * 1000000 for mhz in SCAN_MHZ)):
+            config = request(dev, tag, 0x21, struct.pack("<II", 2, hz))
+            tag += 1
+            if config[0] != 2 or int.from_bytes(config[8:], "little") != hz:
+                raise RuntimeError(f"cJTAG configuration mismatch at {hz} Hz")
+            for op, body in ((4, bytes([10])), (5, struct.pack("<H", 9)), (6, struct.pack("<H", 2))):
+                request(dev, tag, op, body, tunnel=5)
+                tag += 1
+            for bits in (1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 41, 63, 64, 65, 32703, 32704):
+                packet = struct.pack("<BH", 0, bits) + bytes([0xE4]) * ((bits + 3) // 4)
+                reply = request(dev, tag, 2, packet, tunnel=5)
+                tag += 1
+                if len(reply) != 2 + (bits + 7) // 8 or reply[:2] != struct.pack("<H", bits):
+                    raise RuntimeError(f"incomplete OScan1 scan at {hz} Hz, {bits} bits")
+                if bits % 8 and reply[-1] >> (bits % 8):
+                    raise RuntimeError("nonzero TDO padding")
+            print(f"{hz} Hz: OScan1 commands and response lengths passed")
     finally:
         request(dev, tag + 1, 1, struct.pack("<BBBH", 2, 2, 0, 8180))
 
@@ -101,10 +127,11 @@ def loopback(dev):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     tests = parser.add_mutually_exclusive_group()
-    tests.add_argument("--wave", choices=["swd", "jtag"], help="two seconds of clock bursts, no target")
+    tests.add_argument("--wave", choices=["swd", "jtag", "cjtag"], help="two seconds of clock bursts, no target")
     parser.add_argument("--mhz", type=int, choices=SCAN_MHZ, default=10)
     tests.add_argument("--loopback", action="store_true",
                         help="requires GP2 wired to GP5 with no target connected")
+    tests.add_argument("--oscan1", action="store_true", help="cJTAG command checks without a target")
     args = parser.parse_args()
     probes = [d for d in usb.core.find(find_all=True, idVendor=0x34B7, idProduct=0x8003)
               if d.product == "ProbeX Pico 2" and (d.serial_number or "").startswith("PXP2-")]
@@ -116,6 +143,8 @@ if __name__ == "__main__":
         smoke(device)
         if args.loopback:
             loopback(device)
+        elif args.oscan1:
+            oscan1(device)
         elif args.wave:
             waveform(device, args.wave, args.mhz)
     finally:

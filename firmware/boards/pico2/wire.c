@@ -3,10 +3,11 @@
 #include "jtag_gpio.h"
 #include "probex_usb.h"
 #include "scan.pio.h"
+#include "scan_fifo.h"
 #include "swd_wire.h"
 #include <string.h>
 
-enum { TDI = 2, MODE = 3, CLK = 4, TDO = 5, SM = 0 };
+enum { TDI = 2, TDO = 5 };
 enum link { OFF, SWD, JTAG, ARM_JTAG };
 static volatile enum link active;
 static unsigned swd_offset, jtag_offset;
@@ -47,6 +48,7 @@ static void disconnect(void)
         gpio_disable_pulls(pin);
     }
     if (initialized) hw_clear_bits(&pio0->input_sync_bypass, (1u << TDO) | (1u << MODE));
+    pico2_cjtag_disconnect();
     active = OFF;
     rate = 0;
 }
@@ -233,53 +235,13 @@ static bool jtag_ready(uint32_t hz)
     return (active == ARM_JTAG || active == JTAG) && rate == hz && !probex_usb_protocol_reset_pending();
 }
 
-/* Pipeline complete groups without waiting for a round trip per FIFO word.
- * Limit outstanding responses to four so that RX can never block TX. */
+static bool jtag_running(void) { return active == JTAG || active == ARM_JTAG; }
+
 static bool __not_in_flash_func(jtag_shift)(const uint8_t *cycles, uint32_t fill, uint8_t *tdo, size_t bits, uint32_t hz)
 {
     if (!jtag_ready(hz)) return false;
     resume_clock();
-    while (bits) {
-        unsigned n = bits > 65536 ? 65536 : bits;
-        unsigned groups = (n + 15) / 16;
-        pio_sm_put_blocking(pio0, SM, ((n - 1) << 16) | (n & 15));
-        /* Prime four groups, then replenish TX as soon as RX has space.
-         * Only the last group can require a short copy or a partial push. */
-        for (unsigned sent = 0; sent < groups; ++sent) {
-            if (cycles) {
-                unsigned left = n - sent * 16;
-                if (left >= 16) {
-                    memcpy(&fill, cycles, 4);
-                    cycles += 4;
-                } else {
-                    memcpy(&fill, cycles, (left + 3) / 4);
-                }
-            }
-            pio_sm_put_blocking(pio0, SM, fill);
-            if (sent < 3) continue;
-            uint32_t result = pio_sm_get_blocking(pio0, SM);
-            if (tdo) {
-                *tdo++ = (uint8_t)(result >> 16);
-                *tdo++ = (uint8_t)(result >> 24);
-            }
-            /* A USB reset disconnects the pads immediately in the ISR. */
-            if (active == OFF || ((sent & 15) == 15 && probex_usb_protocol_reset_pending())) {
-                pio_sm_set_enabled(pio0, SM, false);
-                return false;
-            }
-        }
-        for (unsigned left = groups < 3 ? groups : 3; left; --left) {
-            unsigned width = left == 1 && (n & 15) ? (n & 15) : 16;
-            uint32_t result = pio_sm_get_blocking(pio0, SM) >> (32 - width);
-            if (tdo) {
-                *tdo++ = (uint8_t)result;
-                if (width > 8) *tdo++ = (uint8_t)(result >> 8);
-            }
-        }
-        if (!jtag_ready(hz)) return false;
-        bits -= n;
-    }
-    return true;
+    return scan_fifo(pio0, cycles, fill, 0, tdo, bits, jtag_running);
 }
 
 bool probex_board_jtag_execute(const uint8_t *cycles, uint8_t *tdo, size_t bits,

@@ -41,3 +41,28 @@ more:
     ; Sample one SM cycle after the rising edge, including the last bit.
     in pins, 1        side 1
 .wrap
+
+; PIO1 SM0. Same header and FIFO packing as JTAG, with TDI inverted
+; by the producer. Each logical bit uses three four-cycle TCKC slots.
+.program oscan1
+.side_set 1
+header:
+    out x, 16         side 0
+    out y, 16         side 0
+.wrap_target
+    out pins, 1       side 0     ; preload nTDI while released
+    set pindirs, 1    side 0
+    nop               side 1 [1]
+    out pins, 1       side 0 [1] ; TMS
+    nop               side 1
+    set pindirs, 0    side 1     ; release before the TDO falling edge
+    nop               side 0 [1]
+    jmp y-- more      side 1
+    in pins, 1        side 1
+    jmp !x header     side 0
+    out null, 32      side 0
+    push block        side 0
+    jmp header        side 0
+more:
+    in pins, 1        side 1
+.wrap
