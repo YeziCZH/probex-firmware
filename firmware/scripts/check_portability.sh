@@ -456,7 +456,7 @@ gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-
     src/jtag/jtag_tap.c -o "${WORK}/arm_dfp_batch_test"
 "${WORK}/arm_dfp_batch_test"
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
-    "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_jtag_batch_state_test.c src/target/arm_jtag.c \
+    -DPROBEX_JTAG_MEM_PIPELINE=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_jtag_batch_state_test.c src/target/arm_jtag.c \
     src/jtag/jtag_tap.c -o "${WORK}/arm_jtag_batch_state_test"
 "${WORK}/arm_jtag_batch_state_test"
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \

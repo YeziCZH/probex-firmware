@@ -28,7 +28,7 @@ static unsigned s_generic_dr;
 static bool s_v1;
 static bool s_ap_fault_next;
 static bool s_report_ap_fault;
-static unsigned s_reads;
+static unsigned s_reads, s_writes;
 static bool s_banked;
 static unsigned s_prime_scans;
 static unsigned s_prime_wait_mask;
@@ -132,7 +132,12 @@ static uint64_t simulate_dr(uint64_t request, bool capture)
                 ++s_tar_reads;
             }
         } else {
-            assert(operation == 1U || operation == 0U || operation == 7U);
+            if (operation == 6U) {
+                assert((request >> 3U) == 0xa5a55a5aU);
+                ++s_writes;
+            } else {
+                assert(operation == 1U || operation == 0U || operation == 7U);
+            }
             if (operation != 0U)
                 s_next_reply = operation == 7U ? ++s_reads : 0xc2000052U;
         }
@@ -318,6 +323,17 @@ int main(void)
     assert(arm_jtag_core_read(8U, &value, NULL) == PROBER_STATUS_OK && value == 0x12340002U);
     assert(s_selector_writes == 1U);
     assert(arm_jtag_core_end(2U) == PROBER_STATUS_OK && !s_banked);
+#ifdef PROBEX_JTAG_MEM_PIPELINE
+    const unsigned reads = s_reads;
+    assert(arm_jtag_mem_scan(0x20000008U, true, &value) == PROBER_STATUS_OK);
+    assert(s_tar == 0x20000008U && value == reads + 1U);
+    value = 0xa5a55a5aU;
+    assert(arm_jtag_mem_scan(0x20000000U, false, &value) == PROBER_STATUS_OK);
+    assert(s_tar == 0x20000000U && value == 0U && s_writes == 1U);
+    s_ctrl |= 0x20U;
+    assert(arm_jtag_mem_scan(0x20000004U, true, &value) == PROBER_STATUS_IO_FAULT);
+    assert(s_reads == reads + 2U && !(s_ctrl & 0x20U));
+#endif
     test_windows();
 
     const uint8_t invalid[] = {32U, 4U, 29U};

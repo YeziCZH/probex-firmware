@@ -109,6 +109,14 @@ probex_status_t arm_dap_prepare_legacy_tar_high(bool jtag, uint8_t ap);
  * @param[out] result Transaction acknowledgement and whether recovery allowed continuation.
  * @return ProbeX status for the access or fault recovery.
  */
+#ifdef PROBEX_JTAG_MEM_PIPELINE
+typedef struct {
+    uint32_t csw;
+    bool active;
+} arm_dap_mem_run_t;
+probex_status_t arm_dap_mem_run_begin(arm_dap_mem_run_t *run, uint8_t ap);
+probex_status_t arm_dap_mem_run_end(arm_dap_mem_run_t *run);
+#endif
 probex_status_t arm_dap_batch_memory(bool jtag, uint8_t ap, unsigned width, uint32_t address,
                                     bool read, uint32_t *value, bool ignore_fault, arm_dap_batch_result_t *result);
 /** Transfer @p words 32-bit words through MEM-AP. A retained read batch must be closed before another wire user.

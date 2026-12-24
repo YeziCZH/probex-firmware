@@ -1,6 +1,8 @@
 # ProbeX on Raspberry Pi Pico 2（RP2350）
 
-实验移植，使用 Pico 2 的 Cortex-M33 核心 0、150 MHz 系统时钟和 USB Full Speed。构建目标是非无线版 Pico 2。已在一块 4 MiB Flash 的 RP2350 板上验证 USB 与 PIO 时钟，外部目标调试仍需验证。独立构建，不包含在 HPM 发布包中。
+实验移植，使用 Pico 2 的 Cortex-M33 核心 0、150 MHz 系统时钟和 USB Full Speed。构建目标是非无线版 Pico 2。已在一块 4 MiB Flash 的 RP2350 板上连接 STM32F103ZET6 验证 SWD 和 JTAG。独立构建，不包含在 HPM 发布包中。
+
+固件保存在 Flash，启动时通过 Pico SDK 的 `copy_to_ram` 布局将 USB、协议分发、DAP 等代码复制到 SRAM。主栈预留 16 KiB。启用 Cortex-M 原生调试和最多 32 项的只读寄存器窗口。JTAG 对同一 AP 的多项 32 位 MEM-AP 批处理共用 CSW 配置，逐项检查状态。带错误恢复标志的操作仍走通用路径。
 
 ## 接线
 

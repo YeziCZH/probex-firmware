@@ -31,7 +31,7 @@ set(probex_build_cjtag_max_hz 30000000)
 configure_file(cmake/probex_build_info.h.in generated/probex_build_info.h @ONLY)
 
 set(port_sources boards/pico2/board_profile.c boards/pico2/wire.c boards/pico2/cjtag.c boards/pico2/wch.c
-    ports/rp2350/pal.c ports/rp2350/cdc.c)
+    ports/rp2350/pal.c ports/rp2350/cdc.c src/protocol/tunnel_arm_native.c)
 set_source_files_properties(${port_sources} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
 add_executable(probex ${PROBEX_CORE_C_SOURCES} ${PROBEX_PORTABLE_MEM_SOURCE}
     boards/common/swd_wire.c ${port_sources}
@@ -42,6 +42,7 @@ target_include_directories(probex PRIVATE ${PROBEX_CORE_INCLUDE_DIRS}
 target_compile_definitions(probex PRIVATE
     PROBEX_ENABLE_CJTAG=1 PROBEX_ENABLE_WCH=1 PROBEX_WCH_SDI_NATIVE_CLOCK=1 PROBEX_WCH_PIO=1 PROBEX_USE_SCAN_OVERLAY=0
     PROBEX_JTAG_UNALIGNED_BURST=1
+    PROBEX_ENABLE_ARM_NATIVE_DEBUG=1 PROBEX_JTAG_MEM_PIPELINE=1
     # The RP DCD delivers individual FS packets. Buffer a maximum frame
     # while the preceding command is still driving the debug port.
     PROBEX_USB_OUT_PACKET_BYTES=64U PROBER_USB_RX_QUEUE_BUFFER_COUNT=130U
@@ -52,7 +53,9 @@ pico_add_extra_outputs(probex)
 
 # Reserve 16 KiB at the top of main SRAM for the protocol and IRQ stack.
 # Keep the SDK's image definition, boot block and flash layout intact.
-set(memmap "${PICO_SDK_PATH}/src/rp2_common/pico_crt0/rp2350/memmap_default.ld")
+# Boot from flash, then run USB, dispatch and wire code from SRAM.
+pico_set_binary_type(probex copy_to_ram)
+set(memmap "${PICO_SDK_PATH}/src/rp2_common/pico_crt0/rp2350/memmap_copy_to_ram.ld")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${memmap}")
 file(READ "${memmap}" layout)
 string(REPLACE "0x20000000, LENGTH = 512k" "0x20000000, LENGTH = 496k" layout "${layout}")
