@@ -41,6 +41,10 @@ target_include_directories(probex PRIVATE ${PROBEX_CORE_INCLUDE_DIRS}
     ${usb}/port/rp2040 ${usb}/core ${usb}/common ${usb}/class/cdc ${usb}/osal)
 target_compile_definitions(probex PRIVATE
     PROBEX_ENABLE_CJTAG=1 PROBEX_ENABLE_WCH=1 PROBEX_WCH_SDI_NATIVE_CLOCK=1 PROBEX_WCH_PIO=1 PROBEX_USE_SCAN_OVERLAY=0
+    PROBEX_JTAG_UNALIGNED_BURST=1
+    # The RP DCD delivers individual FS packets. Buffer a maximum frame
+    # while the preceding command is still driving the debug port.
+    PROBEX_USB_OUT_PACKET_BYTES=64U PROBER_USB_RX_QUEUE_BUFFER_COUNT=130U
     PROBEX_USB_PORT_CONFIG_HEADER="probex_usb_port_config.h" PICO_STACK_SIZE=16384)
 target_link_libraries(probex PRIVATE pico_stdlib pico_unique_id hardware_pio hardware_watchdog)
 pico_generate_pio_header(probex ${CMAKE_CURRENT_SOURCE_DIR}/boards/pico2/scan.pio)

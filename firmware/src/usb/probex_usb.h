@@ -25,13 +25,17 @@
 #define PROBER_USB_CDC_OUT_EP    0x04U
 #define PROBER_USB_CDC_INT_EP    0x85U
 
-/* One OUT transfer must be able to contain any maximum-size tunnel frame. */
 #define PROBER_USB_BULK_PACKET_SIZE_HS            512U
 #ifndef PROBER_USB_CDC_IN_BATCH_BYTES
 #define PROBER_USB_CDC_IN_BATCH_BYTES PROBER_USB_BULK_PACKET_SIZE_HS
 #endif
 #define PROBER_USB_HS_BULK_PACKETS_PER_MICROFRAME 13U
-#define PROBER_USB_VENDOR_OUT_BUFFER_SIZE         ((PROBER_MAX_FRAME_SIZE + 7U) & ~7U)
+/* Packet-oriented controllers deliver one packet per callback. */
+#ifdef PROBEX_USB_OUT_PACKET_BYTES
+#define PROBER_USB_VENDOR_OUT_BUFFER_SIZE PROBEX_USB_OUT_PACKET_BYTES
+#else
+#define PROBER_USB_VENDOR_OUT_BUFFER_SIZE ((PROBER_MAX_FRAME_SIZE + 7U) & ~7U)
+#endif
 
 struct probex_vendor_tx_slot;
 typedef struct probex_vendor_tx_slot probex_vendor_tx_slot_t;

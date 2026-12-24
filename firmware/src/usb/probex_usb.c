@@ -26,7 +26,8 @@
 #define USB_TX_WATCHDOG_MS        2000U
 #define VENDOR_OUT_ACTIVE_INVALID 0xFFU
 
-_Static_assert(PROBER_USB_VENDOR_OUT_BUFFER_SIZE >= PROBER_MAX_FRAME_SIZE, "vendor OUT buffer must hold one maximum tunnel frame");
+_Static_assert(PROBER_USB_VENDOR_OUT_BUFFER_SIZE * PROBER_USB_RX_QUEUE_BUFFER_COUNT >= PROBER_MAX_FRAME_SIZE,
+               "vendor OUT queue must hold one maximum tunnel frame");
 _Static_assert((PROBER_USB_VENDOR_OUT_BUFFER_SIZE % 4U) == 0U, "vendor OUT buffers must preserve word alignment for DMA");
 
 /* Keep several DMA-visible buffers in flight by ownership, rather than

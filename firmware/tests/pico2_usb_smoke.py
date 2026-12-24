@@ -32,6 +32,16 @@ def smoke(dev):
     # must receive LENGTH_MISMATCH even without a terminating OUT short packet.
     for tag, size in enumerate((64, 128, 129), 2):
         request(dev, tag, 0x0B, bytes(size - HEADER.size), status=9)
+    # Queue two full-length malformed GET_FIRMWARE_INFO requests before
+    # reading either reply. Both must be rejected in order, without losing
+    # the next valid header at a packet or ring boundary.
+    for tag in (0x101, 0x102):
+        packet = HEADER.pack(0, 0, tag, 8180, 0x0B, 0) + bytes(8180)
+        if dev.write(0x02, packet, timeout=1500) != len(packet):
+            raise RuntimeError("short queued OUT transfer")
+    for tag in (0x101, 0x102):
+        if bytes(dev.read(0x81, 8192, timeout=1500)) != HEADER.pack(0, 5, tag, 0, 0x0B, 9):
+            raise RuntimeError(f"unexpected queued reply for tag {tag}")
     info = request(dev, 5, 0x0B)
     if info[:2] != bytes([1, 7]) or len(info) != 5 + sum(info[2:5]):
         raise RuntimeError("unexpected Pico 2 firmware profile")

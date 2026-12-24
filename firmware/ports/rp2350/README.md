@@ -79,3 +79,9 @@ python3 firmware/tests/pico2_usb_smoke.py --wave jtag --mhz 30
 python3 firmware/tests/pico2_usb_smoke.py --wave swd --mhz 30
 python3 firmware/tests/pico2_usb_smoke.py --wave cjtag --mhz 30
 ```
+
+### USB 批量传输
+
+Pico 2 使用全速 USB，每个 OUT 包最多 64 字节。接收队列有 130 个包位，调试口处理上一条命令时可继续接收一个完整的 8,188 字节请求。对互相独立的连续内存块，主机可以先发两条请求，每收一条回复再补发一条，最后排空所有回复。使用不同的非零 tag，逐条核对回复的 tag、状态和长度。若后续写入依赖上一条成功，请逐条等待确认，已发出的第二条命令可能在主机看到第一条错误之前执行。
+
+SWD MEM-AP 每条命令最多传输 2,042 个 32 位字，固件在 1 KiB TAR 边界重新设置地址。JTAG DMI 流水线保留协商的空闲时钟和末次应答。统计主机有效吞吐时，从提交第一条请求开始，到最后一条回复校验完成为止，只计有效数据字节。运行默认 USB 冒烟测试可检查两个满长请求的回复顺序，无需连接目标。

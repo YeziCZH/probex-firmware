@@ -351,7 +351,7 @@ gcc -std=c11 -Wall -Wextra -Werror -DPROBEX_ENABLE_ARM=0 -DPROBEX_ENABLE_RISCV=0
     "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -I "${FW_DIR}/boards/common" -I "${WORK}" \
     tests/gpio_lease_test.c -o "${WORK}/gpio_lease_test"
 "${WORK}/gpio_lease_test"
-for slots in 2 3 4; do
+for slots in 2 3 4 130; do
     gcc -std=c11 -Wall -Wextra -Werror -DPROBER_USB_RX_QUEUE_BUFFER_COUNT=${slots} \
         "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
         src/usb/probex_usb_rx_queue.c tests/probex_usb_rx_queue_test.c -o "${WORK}/probex_usb_rx_queue_test"

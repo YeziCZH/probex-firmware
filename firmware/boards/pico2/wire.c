@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "board_hal.h"
 #include "jtag_gpio.h"
+#include "debug_transport_stream.h"
 #include "probex_usb.h"
 #include "probex_pal.h"
 #include "scan.pio.h"
@@ -225,7 +226,7 @@ bool __not_in_flash_func(probex_swd_sequence)(unsigned bits, bool drive, uint64_
 
 // Queue the request and turnaround together. Only the ACK decides whether
 // to drive the data phase. The shared recovery path handles WAIT/FAULT/ORUN.
-bool __not_in_flash_func(probex_swd_exchange)(uint8_t request, uint32_t *data, uint8_t *ack)
+static inline __attribute__((always_inline)) bool exchange(uint8_t request, uint32_t *data, uint8_t *ack)
 {
     if (!ack) return false;
     uint32_t dummy = 0;
@@ -276,6 +277,11 @@ bool __not_in_flash_func(probex_swd_exchange)(uint8_t request, uint32_t *data, u
     return true; // WAIT exhausted, reported through ack.
 }
 
+bool __not_in_flash_func(probex_swd_exchange)(uint8_t request, uint32_t *data, uint8_t *ack)
+{
+    return exchange(request, data, ack);
+}
+
 bool probex_swd_transfer(uint32_t hz, bool select, uint8_t request, uint32_t *data, uint8_t *ack)
 {
     if (!probex_swd_start(hz)) return false;
@@ -284,12 +290,12 @@ bool probex_swd_transfer(uint32_t hz, bool select, uint8_t request, uint32_t *da
     return ok;
 }
 
-bool probex_swd_mem_ap_burst(unsigned words, const uint8_t *write, uint8_t *read)
+bool __not_in_flash_func(probex_swd_mem_ap_burst)(unsigned words, const uint8_t *write, uint8_t *read)
 {
     for (unsigned i = 0; i < words; ++i) {
         uint32_t word = write ? probex_load_le32(write + 4*i) : 0;
         uint8_t ack;
-        if (!probex_swd_exchange(write ? 0xd : 0xf, &word, &ack) || ack != SWD_ACK_OK)
+        if (!(write ? exchange(0xd, &word, &ack) : exchange(0xf, &word, &ack)) || ack != SWD_ACK_OK)
             return false;
         if (read) probex_store_le32(read + 4*i, word);
     }
@@ -402,6 +408,26 @@ static uint32_t __not_in_flash_func(dmi_status_word)(const uint8_t *data, uint32
     return dmi_status(2u | (value << 2), hi | (value >> 30), idle);
 }
 
+/* The DTM primes the pipeline and drains the final response. Each scan
+ * confirms the preceding request. Never post another scan after BUSY. */
+static uint64_t __not_in_flash_func(dmi_burst)(const uint8_t *write, uint8_t *read, size_t count,
+    uint32_t high, uint32_t idle, const debug_transport_dmi_stream_t *stream,
+    const _Atomic uint32_t *abort_generation, uint32_t epoch)
+{
+    const uint64_t base = ((uint64_t)high << 32) | (write ? 2u : 1u);
+    for (size_t i = 0; i < count; ++i) {
+        uint64_t request = base, response;
+        if (write) request |= (uint64_t)probex_load_le32(write + 4*i) << 2;
+        if (active != JTAG || !debug_transport_dmi_stream_bound_guard_fast_inline(stream) ||
+            (abort_generation && atomic_load(abort_generation) != epoch) ||
+            !scan_dr(41, request, idle, &response))
+            return (4ULL << 32) | i;
+        if (response & 3u) return ((response & 3u) << 32) | i;
+        if (read) probex_store_le32(read + 4*i, (uint32_t)(response >> 2));
+    }
+    return count;
+}
+
 bool probex_board_jtag_bind_dmi_stream_backend(uint32_t hz, jtag_dmi_stream_backend_t *backend)
 {
     if (!backend || !jtag_ready(hz)) return false;
@@ -411,6 +437,7 @@ bool probex_board_jtag_bind_dmi_stream_backend(uint32_t hz, jtag_dmi_stream_back
         .scan_data_packed = dmi_data,
         .scan_status_packed = dmi_status,
         .scan_status_packed_word = dmi_status_word,
+        .burst = dmi_burst,
     };
     return true;
 }
