@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "probex_usb.h"
 #include "usbd_core.h"
+#include <string.h>
+
+/* Full-size packets dominate the IRQ path. Give the compiler a constant
+ * size for aligned DPRAM copies, and never overread short USB packets. */
+static inline void *packet_copy(void *dst, const void *src, size_t len)
+{
+    if (len == 64U && (((uintptr_t)dst | (uintptr_t)src) & 3U) == 0U)
+        return __builtin_memcpy(__builtin_assume_aligned(dst, 4), __builtin_assume_aligned(src, 4), 64U);
+    return memcpy(dst, src, len);
+}
 
 static void bus_reset(uint8_t bus);
 static void setup_received(uint8_t bus, uint8_t *setup);
@@ -10,7 +20,9 @@ static void setup_received(uint8_t bus, uint8_t *setup);
 #define usbd_event_reset_handler bus_reset
 #define usbd_event_ep0_setup_complete_handler setup_received
 #define usbd_ep_start_read rp_start_read
+#define memcpy packet_copy
 #include "usb_dc_rp2040.c"
+#undef memcpy
 #undef usbd_ep_start_read
 #undef usbd_event_ep0_setup_complete_handler
 #undef usbd_event_reset_handler

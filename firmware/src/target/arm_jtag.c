@@ -667,7 +667,7 @@ static bool tar_scan(unsigned opcode, uint32_t payload, uint8_t *previous)
     return true;
 }
 
-#ifdef PROBEX_JTAG_MEM_PIPELINE
+#ifdef PROBEX_ARM_MEM_PIPELINE
 /* SELECT and non-incrementing CSW are owned by the current DFP run.
  * Pipeline TAR -> DRW -> CTRL/STAT, but retire each item before issuing
  * the next TAR so a target fault has an unambiguous index. */
@@ -713,7 +713,7 @@ probex_status_t arm_jtag_memory(uint8_t ap, uint32_t address, unsigned words,
     const bool batch = fast_geometry() && (board->arm_mem_burst_all_rates || hz >= 1000000U);
     const bool split = batch && board->arm_jtag_split_io_min_hz && hz >= board->arm_jtag_split_io_min_hz;
     uint32_t tar = split ? 0U : address;
-#ifdef PROBEX_JTAG_MEM_PIPELINE
+#ifdef PROBEX_ARM_MEM_PIPELINE
     /* The first DRW consumes the pending TAR acknowledgement. */
     if (batch && !split) {
         if (!instruction(ARM_JTAG_IR_APACC) || !tar_scan(ARM_JTAG_TAR_W, tar, NULL))

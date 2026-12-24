@@ -60,6 +60,12 @@ bool cdc_uart_bridge_usb_out(const uint8_t *data, size_t len)
 
 void cdc_uart_bridge_poll(void (*sample_poll)(bool))
 {
+    /* Keep the vendor OUT/IN IRQ unmasked when the UART is idle. */
+    if (!pending && !received && !uart_is_readable(uart0)) {
+        probex_usb_cdc_out_resume(false);
+        if (sample_poll) sample_poll(false);
+        return;
+    }
     /* Serialize packet handoff with USB callbacks. Never wait for FIFO space. */
     uint32_t irq = save_and_disable_interrupts();
     bool had_tx = pending != 0;

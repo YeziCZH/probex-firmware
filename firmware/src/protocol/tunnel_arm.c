@@ -618,10 +618,10 @@ static probex_status_t handle_execute_dap_batch(const probex_session_t *session,
     const uint64_t started = probex_pal_cycles_now();
     unsigned completed = 0U;
     uint8_t ack = 0U;
-#ifdef PROBEX_JTAG_MEM_PIPELINE
+#ifdef PROBEX_ARM_MEM_PIPELINE
     /* Keep mixed, subword, fault-tolerant and ADIv6 batches on the
      * general path. Never carry a configured AP across USB requests. */
-    bool pipeline = attached && count > 1U && !arm_jtag_uses_protocol_v1();
+    bool pipeline = count > 1U && (!jtag || (attached && !arm_jtag_uses_protocol_v1()));
     for (unsigned i = 0; pipeline && i < count; ++i)
         pipeline = ops[i].kind == ARM_DFP_OP_MEM_AP && !ops[i].ignore_fault &&
                    ops[i].data[1] == 32U && ops[i].data[0] == ops[0].data[0];
@@ -642,14 +642,14 @@ static probex_status_t handle_execute_dap_batch(const probex_session_t *session,
         arm_dap_batch_result_t receipt = {0U};
         if (op->kind == ARM_DFP_OP_TARGET_SELECT || (!jtag && op->kind == ARM_DFP_OP_SWJ_OUT))
             tunnel_arm_native_forget();
-#ifdef PROBEX_JTAG_MEM_PIPELINE
+#ifdef PROBEX_ARM_MEM_PIPELINE
         if (pipeline) {
             const uint8_t *data = op->data;
             uint32_t word = probex_load_le32(data + 8U);
             if (!run.active)
-                status = arm_dap_mem_run_begin(&run, data[0]);
+                status = arm_dap_mem_run_begin(&run, jtag, data[0]);
             if (status == PROBER_STATUS_OK)
-                status = arm_jtag_mem_scan(probex_load_le32(data + 4U), data[2] != 0U, &word);
+                status = arm_dap_mem_run_word(&run, probex_load_le32(data + 4U), data[2] != 0U, &word);
             if (status == PROBER_STATUS_OK)
                 status = dfp_wire_safety();
             if (status == PROBER_STATUS_OK && completed + 1U == count)
@@ -669,7 +669,7 @@ static probex_status_t handle_execute_dap_batch(const probex_session_t *session,
         status = PROBER_STATUS_OK;
     }
 
-#ifdef PROBEX_JTAG_MEM_PIPELINE
+#ifdef PROBEX_ARM_MEM_PIPELINE
     if (run.active) {
         const probex_status_t cleanup = arm_dap_mem_run_end(&run);
         if (cleanup != PROBER_STATUS_OK)

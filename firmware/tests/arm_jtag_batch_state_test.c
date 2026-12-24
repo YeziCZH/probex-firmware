@@ -323,7 +323,7 @@ int main(void)
     assert(arm_jtag_core_read(8U, &value, NULL) == PROBER_STATUS_OK && value == 0x12340002U);
     assert(s_selector_writes == 1U);
     assert(arm_jtag_core_end(2U) == PROBER_STATUS_OK && !s_banked);
-#ifdef PROBEX_JTAG_MEM_PIPELINE
+#ifdef PROBEX_ARM_MEM_PIPELINE
     const unsigned reads = s_reads;
     assert(arm_jtag_mem_scan(0x20000008U, true, &value) == PROBER_STATUS_OK);
     assert(s_tar == 0x20000008U && value == reads + 1U);

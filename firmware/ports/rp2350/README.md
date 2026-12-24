@@ -2,7 +2,9 @@
 
 实验移植，使用 Pico 2 的 Cortex-M33 核心 0、150 MHz 系统时钟和 USB Full Speed。构建目标是非无线版 Pico 2。已在一块 4 MiB Flash 的 RP2350 板上连接 STM32F103ZET6 验证 SWD 和 JTAG。独立构建，不包含在 HPM 发布包中。
 
-固件保存在 Flash，启动时通过 Pico SDK 的 `copy_to_ram` 布局将 USB、协议分发、DAP 等代码复制到 SRAM。主栈预留 16 KiB。启用 Cortex-M 原生调试和最多 32 项的只读寄存器窗口。JTAG 对同一 AP 的多项 32 位 MEM-AP 批处理共用 CSW 配置，逐项检查状态。带错误恢复标志的操作仍走通用路径。
+固件保存在 Flash，启动时通过 Pico SDK 的 `copy_to_ram` 布局将 USB、协议分发、DAP 等代码复制到 SRAM。主栈预留 16 KiB。启用 Cortex-M 原生调试和最多 32 项的只读寄存器窗口。SWD 和 JTAG 对同一 AP 的多项 32 位 MEM-AP 批处理共用 CSW 配置，逐项检查状态。SWD 只在同一批内复用相同地址的 TAR，每项都重新访问 DRW 并检查状态。带错误恢复标志的操作仍走通用路径。
+
+主机可用两个不同的 tag 连续提交独立请求，再按序接收回复。USB 发送第一个应答时，固件可在第二个缓冲区构建下一帧。每次最多连续处理两帧，保留 CDC 和看门狗服务机会。双请求会增加排队时间，依赖前一项结果的操作仍应逐项等待。
 
 ## 接线
 

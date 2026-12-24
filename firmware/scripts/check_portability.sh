@@ -452,11 +452,11 @@ gcc -std=c11 -Wall -Wextra -Werror "${CORE_INCS[@]}" -I "${FW_DIR}/ports/templat
     -I "${FW_DIR}/boards/common" boards/common/swd_wire.c tests/swd_wire_sequence_test.c -o "${WORK}/swd_wire_sequence_test"
 "${WORK}/swd_wire_sequence_test"
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
-    "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_dfp_batch_test.c src/target/arm_dap.c \
+    -DPROBEX_ARM_MEM_PIPELINE=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_dfp_batch_test.c src/target/arm_dap.c \
     src/jtag/jtag_tap.c -o "${WORK}/arm_dfp_batch_test"
 "${WORK}/arm_dfp_batch_test"
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
-    -DPROBEX_JTAG_MEM_PIPELINE=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_jtag_batch_state_test.c src/target/arm_jtag.c \
+    -DPROBEX_ARM_MEM_PIPELINE=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_jtag_batch_state_test.c src/target/arm_jtag.c \
     src/jtag/jtag_tap.c -o "${WORK}/arm_jtag_batch_state_test"
 "${WORK}/arm_jtag_batch_state_test"
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \

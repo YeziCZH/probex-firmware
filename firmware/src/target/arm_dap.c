@@ -228,29 +228,54 @@ probex_status_t arm_dap_batch_register(bool jtag, uint8_t flags, uint8_t ap, uin
     return PROBER_STATUS_OK;
 }
 
-#ifdef PROBEX_JTAG_MEM_PIPELINE
-probex_status_t arm_dap_mem_run_begin(arm_dap_mem_run_t *run, uint8_t ap)
+#ifdef PROBEX_ARM_MEM_PIPELINE
+probex_status_t arm_dap_mem_run_begin(arm_dap_mem_run_t *run, bool jtag, uint8_t ap)
 {
-    const probex_status_t status = arm_dap_prepare_legacy_tar_high(true, ap);
+    const probex_status_t status = arm_dap_prepare_legacy_tar_high(jtag, ap);
     if (status != PROBER_STATUS_OK)
         return status;
-    batch_access_t access = {.jtag = true};
-    if (!batch_write(&access, DP_SELECT_W, (uint32_t)ap << 24U) ||
-        !batch_word(&access, AP_CSW_R, &run->csw) || !batch_check_status(&access))
+    batch_access_t access = {.jtag = jtag};
+    if (!batch_write(&access, DP_SELECT_W, (uint32_t)ap << 24U) || !batch_read_swd_timing(&access) ||
+        !batch_word(&access, AP_CSW_R, &run->csw) || !batch_complete_ap(&access, &run->csw) ||
+        (jtag && !batch_check_status(&access)))
         return access.status;
     if (!(run->csw & 0x40U))
         return PROBER_STATUS_UNAVAILABLE;
+    run->jtag = jtag;
+    run->swd_overrun = access.swd_overrun;
+    run->tar_valid = false;
     run->active = true;
     uint32_t selected = 0U;
     if (!batch_write(&access, AP_CSW_W, (run->csw & ~0x37U) | 2U) ||
-        !batch_word(&access, AP_CSW_R, &selected) || !batch_check_status(&access))
+        !batch_word(&access, AP_CSW_R, &selected) || !batch_complete_ap(&access, &selected) ||
+        !batch_check_status(&access))
         return access.status;
     return (selected & 0x37U) == 2U ? PROBER_STATUS_OK : PROBER_STATUS_UNAVAILABLE;
 }
 
+probex_status_t arm_dap_mem_run_word(arm_dap_mem_run_t *run, uint32_t address, bool read, uint32_t *value)
+{
+    if (run->jtag)
+        return arm_jtag_mem_scan(address, read, value);
+
+    /* CSW.AddrInc is disabled. Reuse TAR, never DRW data. Drain every
+     * posted access and check sticky errors before advancing the index. */
+    batch_access_t access = {.swd_overrun = run->swd_overrun};
+    if ((!run->tar_valid || run->tar != address) && !batch_write(&access, AP_TAR_W, address))
+        return access.status;
+    if (!batch_word(&access, read ? AP_DRW_R : AP_DRW_W, value) ||
+        !batch_complete_ap(&access, value) || !batch_check_status(&access))
+        return access.status;
+    run->tar = address;
+    run->tar_valid = true;
+    if (!read)
+        *value = 0U;
+    return PROBER_STATUS_OK;
+}
+
 probex_status_t arm_dap_mem_run_end(arm_dap_mem_run_t *run)
 {
-    batch_access_t access = {.jtag = true};
+    batch_access_t access = {.jtag = run->jtag, .swd_overrun = run->swd_overrun};
     run->active = false;
     if (!batch_restore_csw(&access, run->csw) || !batch_check_status(&access))
         return access.status;

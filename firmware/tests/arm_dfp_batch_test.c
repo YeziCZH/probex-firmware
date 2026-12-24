@@ -300,8 +300,48 @@ static void check_rejected(probex_status_t status, probex_status_t expected)
     assert(!s_bus_open && s_starts == 0U && s_stops == 0U && s_wire_calls == 0U);
 }
 
+#ifdef PROBEX_ARM_MEM_PIPELINE
+probex_status_t arm_jtag_mem_scan(uint32_t address, bool read, uint32_t *value)
+{
+    (void)address;
+    (void)read;
+    (void)value;
+    assert(false);
+    return PROBER_STATUS_IO_FAULT;
+}
+
+static void check_swd_pipeline(void)
+{
+    static const uint8_t batch[] = {
+        0x40U, 0x42U, 0x0fU, 0U, 3U, 0U, 2U, 0U,
+        5U, 12U, 0U, 32U, 1U, 0U, 0U, 0U, 0U, 0x20U, 0U, 0U, 0U, 0U,
+        5U, 12U, 0U, 32U, 1U, 0U, 0U, 0U, 0U, 0x20U, 0U, 0U, 0U, 0U,
+    };
+    mem_step_t steps[] = {
+        {8U, 0U}, {6U, 0U}, {3U, 0U}, {14U, 0x52U},
+        {1U, 0x42U}, {3U, 0U}, {14U, 0x42U}, {6U, 0U},
+        {5U, 0x20000000U}, {15U, 0U}, {14U, 123U}, {6U, 0U},
+        {15U, 0U}, {14U, 456U}, {6U, 0U},
+        {1U, 0x52U}, {14U, 0U}, {6U, 0U},
+    };
+    for (unsigned fault = 0; fault < 2; ++fault) {
+        reset_wire();
+        steps[14].value = fault ? 0x20U : 0U;
+        set_mem_steps(steps, 18U);
+        assert(run(batch, sizeof(batch), 256U) == (fault ? PROBER_STATUS_IO_FAULT : PROBER_STATUS_OK));
+        check_prefix(fault ? 1U : 2U, fault ? 1U : UINT16_MAX, 0U);
+        assert(s_mem_step == 18U && probex_load_le64(s_reply.body + 12U) == 123U);
+        if (!fault)
+            assert(probex_load_le64(s_reply.body + 24U) == 456U);
+    }
+}
+#endif
+
 static void check_new_wire_operations(void)
 {
+#ifdef PROBEX_ARM_MEM_PIPELINE
+    check_swd_pipeline();
+#endif
     static const uint8_t k_raw_jtag[] = {
         0x40U, 0x42U, 0x0fU, 0U, 4U, 0U, 2U, 0U,
         1U, 9U, 3U, 5U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,

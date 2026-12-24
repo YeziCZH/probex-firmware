@@ -44,7 +44,7 @@ probex_status_t arm_jtag_timer_begin(uint8_t ap, uint32_t address, bool banked);
  * @param[in] selector Optional DCRSR selector before reading DHCSR.
  * @return Transfer status.
  */
-#ifdef PROBEX_JTAG_MEM_PIPELINE
+#ifdef PROBEX_ARM_MEM_PIPELINE
 probex_status_t arm_jtag_mem_scan(uint32_t address, bool read, uint32_t *value);
 #endif
 probex_status_t arm_jtag_core_begin(uint8_t ap, uint32_t address);

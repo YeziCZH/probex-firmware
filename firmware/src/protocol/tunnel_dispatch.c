@@ -627,6 +627,9 @@ void probex_protocol_engine_poll(void (*sample_poll)(bool wait))
 #if PROBEX_ENABLE_CJTAG && defined(PROBEX_CJTAG_FRAME_SCAN)
     unsigned raw_handoffs = 0U;
 #endif
+#ifdef PROBEX_USB_ARM_HANDOFF
+    bool arm_handoff = false;
+#endif
 
     if (probex_usb_protocol_reset_pending() && probex_usb_take_protocol_reset_request()) {
         probex_protocol_engine_reset();
@@ -877,6 +880,22 @@ void probex_protocol_engine_poll(void (*sample_poll)(bool wait))
             !probex_usb_protocol_reset_pending() && cjtag_raw_queued()) {
             ++raw_handoffs;
             continue;
+        }
+#endif
+#ifdef PROBEX_USB_ARM_HANDOFF
+        /* While IN owns the first slot, build at most one more ARM reply.
+         * Re-enter the normal parser, including fragmented OUT packets.
+         * Yield after the pair so CDC and the watchdog still get a turn. */
+        if (!arm_handoff && !paced && status == PROBER_STATUS_OK && !s_pending_tx_slot &&
+            request.tunnel_id == PROBER_TUNNEL_ARM && !probex_usb_protocol_reset_pending() &&
+            (arm_memory != TUNNEL_ARM_MEMORY_NONE || request_opcode == ARM_OP_CORE_REGISTER_BATCH ||
+             request_opcode == ARM_OP_EXECUTE_DAP_BATCH)) {
+            uint8_t *next = NULL;
+            if (probex_usb_vendor_rx_peek(&next) >= PROBER_FRAME_HEADER_SIZE &&
+                next[0] == PROBER_TUNNEL_ARM && next[1] == PROBER_FRAME_REQUEST && next[6] == request_opcode) {
+                arm_handoff = true;
+                continue;
+            }
         }
 #endif
         return; /* Keep at most one response frame pending behind USB DMA. */

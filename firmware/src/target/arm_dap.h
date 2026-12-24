@@ -98,6 +98,19 @@ probex_status_t arm_dap_batch_apv2(bool jtag, bool read, uint64_t address, uint3
 probex_status_t arm_dap_batch_extended_mem(bool jtag, const arm_dap_extended_mem_t *request, uint64_t *value);
 bool arm_dap_tar_high_needs_clear(uint8_t ap);
 probex_status_t arm_dap_prepare_legacy_tar_high(bool jtag, uint8_t ap);
+#ifdef PROBEX_ARM_MEM_PIPELINE
+typedef struct {
+    uint32_t csw;
+    uint32_t tar;
+    bool active;
+    bool jtag;
+    bool swd_overrun;
+    bool tar_valid;
+} arm_dap_mem_run_t;
+probex_status_t arm_dap_mem_run_begin(arm_dap_mem_run_t *run, bool jtag, uint8_t ap);
+probex_status_t arm_dap_mem_run_word(arm_dap_mem_run_t *run, uint32_t address, bool read, uint32_t *value);
+probex_status_t arm_dap_mem_run_end(arm_dap_mem_run_t *run);
+#endif
 /** Execute a single MEM-AP access of @p width bytes on a caller-owned link.
  * @param[in] jtag true for JTAG, false for SWD. The caller owns the link.
  * @param[in] ap Legacy MEM-AP APSEL index.
@@ -109,14 +122,6 @@ probex_status_t arm_dap_prepare_legacy_tar_high(bool jtag, uint8_t ap);
  * @param[out] result Transaction acknowledgement and whether recovery allowed continuation.
  * @return ProbeX status for the access or fault recovery.
  */
-#ifdef PROBEX_JTAG_MEM_PIPELINE
-typedef struct {
-    uint32_t csw;
-    bool active;
-} arm_dap_mem_run_t;
-probex_status_t arm_dap_mem_run_begin(arm_dap_mem_run_t *run, uint8_t ap);
-probex_status_t arm_dap_mem_run_end(arm_dap_mem_run_t *run);
-#endif
 probex_status_t arm_dap_batch_memory(bool jtag, uint8_t ap, unsigned width, uint32_t address,
                                     bool read, uint32_t *value, bool ignore_fault, arm_dap_batch_result_t *result);
 /** Transfer @p words 32-bit words through MEM-AP. A retained read batch must be closed before another wire user.
