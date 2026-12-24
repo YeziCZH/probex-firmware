@@ -173,12 +173,20 @@ length before decoding and verify the CRC for packed blocks.
 
 ### Banked multi-word sampling
 
-Append a u8 lane mask (1–15) and u8 period in microseconds (5 or 10)
+Append a u8 lane mask (1–15) and u8 period in microseconds (5 through 10)
 to the 14-byte ARM 0x10 body. Use encoding 2 and a 16-byte aligned base.
 Bit i selects the word at base + 4*i using BD0–BD3. Each 256-frame block
-shares a time axis. The timestamp marks the start of the group. Reads are
+shares a time axis. Four lanes need at least 7 us. Dedicated PIO0 programs
+pace banked reads at 30 MHz with two idle clocks per word, holding the clock
+low for the remaining budget. Core 1 timestamps the first RX FIFO result
+of the first scan in the group, before publishing the prior block. This
+includes FIFO polling jitter and is not a physical pin timestamp. Reads are
 ordered by address, sequential, and not an atomic snapshot. The period is
 a request. Check terminal counters for overruns on the actual target.
+A JTAG WAIT terminates the stream with BUSY. Discard partial captures and
+reattach before retrying with a longer period. FIFO starvation or a blocked
+RX push invalidates the capture. Target response latency and USB bandwidth
+both constrain the usable rate.
 
 Each vector body starts with first group index and first timestamp (u32),
 mask, period and time width (u8 each). Next come 255 signed byte residuals

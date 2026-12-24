@@ -235,7 +235,7 @@ probex_status_t arm_stream_begin(const probex_session_t *session, const uint8_t 
         return PROBER_STATUS_INVALID_ARGUMENT;
     selection = vector ? p[14] : 0;
     if (vector && (encoding != 2 || !selection || selection > 15 || (p[5] & 15) ||
-                   (p[15] != 5 && p[15] != 10)))
+                   p[15] < 5 || p[15] > 10 || (p[15] < 7 && selection == 15)))
         return PROBER_STATUS_INVALID_ARGUMENT;
     interval = vector ? p[15] * 150U : period;
     jtag = arm_jtag_selected();
@@ -274,6 +274,8 @@ void __attribute__((noinline)) arm_stream_run(void)
     unsigned out = 0;
     dropped = missed = 0;
     result = PROBER_STATUS_OK;
+    if (selection)
+        pico2_sample_start(jtag, bypass, requests, lanes, interval, count);
     for (unsigned first = 0; first < count; first += batch) {
         /* The first post completes the preceding block. Never wait for USB
          * or overwrite an unconsumed block, even during host stalls. */
@@ -289,28 +291,30 @@ void __attribute__((noinline)) arm_stream_run(void)
                 goto finish;
             }
             uint32_t now, late;
-            do {
-                now = systick_hw->cvr;
-                late = (deadline - now) & mask;
-            } while (late > mask / 2);
+
             /* A posted read returns the previous lane. Retire the last
              * word of the previous block before publishing that block. */
             const bool publish = !i && pending && pending != scratch;
             if (!selection) {
+                do {
+                    now = systick_hw->cvr;
+                    late = (deadline - now) & mask;
+                } while (late > mask / 2);
                 result = arm_dap_sample_post(pending);
                 if (result != PROBER_STATUS_OK)
                     goto finish;
                 pending = save ? (uint8_t *)&b->records[i][1] : scratch;
             } else {
-                uint32_t words[4];
-                if (!pico2_sample_words(jtag, bypass, requests, lanes, words))
-                    goto fault;
-                for (unsigned k = 0; k < lanes; ++k) {
-                    uint32_t word = words[k];
-                    if (pending)
-                        probex_store_le32(pending, word);
-                    pending = save ? (uint8_t *)&b[k].records[i][1] : scratch;
-                }
+                result = pico2_sample_words(&now, pending,
+                    save ? (uint8_t *)&b[0].records[i][1] : NULL, sizeof(*b));
+                if (result != PROBER_STATUS_OK)
+                    goto finish;
+                /* PIO keeps the grid. Center the first RX observation
+                 * in its slot so FIFO polling jitter cannot count as loss. */
+                if (!i && !first)
+                    deadline = now + interval / 2;
+                late = (deadline - now) & mask;
+                pending = save ? (uint8_t *)&b[lanes-1].records[i][1] : scratch;
             }
             if (publish)
                 atomic_store(&published, out);
@@ -322,11 +326,11 @@ void __attribute__((noinline)) arm_stream_run(void)
         }
         out += save;
     }
-    result = arm_dap_sample_flush(pending);
-    goto finish;
-fault:
-    result = PROBER_STATUS_IO_FAULT;
-finish:;
+finish:
+    if (selection)
+        pico2_sample_stop();
+    if (result == PROBER_STATUS_OK)
+        result = arm_dap_sample_flush(pending);
     const probex_status_t end = arm_dap_sample_end(ap, false);
     if (result == PROBER_STATUS_OK)
         result = end;

@@ -14,6 +14,9 @@ static volatile enum link active;
 static unsigned swd_offset, jtag_offset;
 static volatile unsigned rate;
 static bool initialized, driving, overridden;
+#ifdef PROBEX_ARM_WORKER
+static pio_sm_config normal_config;
+#endif
 static probex_usb_reset_guard_t guard;
 
 // Bound before the first scan. Keep the same checks as the USB dispatcher.
@@ -108,6 +111,9 @@ static bool start(enum link link, uint32_t hz)
     sm_config_set_in_shift(&cfg, true, true, swd ? 32 : 16);
     sm_config_set_out_shift(&cfg, true, true, 32);
     sm_config_set_clkdiv(&cfg, (float)probex_board_info()->cpu_clock_hz / ((late ? 5 : 4) * hz));
+#ifdef PROBEX_ARM_WORKER
+    normal_config = cfg;
+#endif
     if (pio_sm_init(pio0, SM, swd ? swd_offset : jtag_offset, &cfg) != PICO_OK)
         return false;
     const unsigned mask = (1u << TDI) | (1u << MODE) | (1u << CLK);
@@ -446,67 +452,115 @@ unsigned probex_wire_arm_jtag_mem_batch(bool bypass, unsigned words, const uint8
 #ifdef PROBEX_ARM_WORKER
 #include "arm_worker.h"
 
-/* APACC stays on bank 1. SWD overlaps the next header with incoming
- * data. JTAG needs a gap after Update-DR for the target AP to finish. */
-bool pico2_sample_words(bool jtag, bool bypass, const uint8_t *requests, unsigned n, uint32_t *values)
+#include "hardware/structs/systick.h"
+
+static struct {
+    uint32_t tx[4];
+    unsigned n, left, next, offset, groups;
+    uint32_t first, ticks;
+    bool jtag, bypass;
+} stream;
+
+/* Timestamp the same RX event before doing any buffer handoff. The
+ * next three requests are already queued while core 1 hands off a block. */
+static inline void sample_first(void)
 {
-    bool ok = true;
-    if (jtag) {
-        const unsigned clocks = 47;
-        const uint32_t header = ((clocks - 1) << 16) | (clocks & 15);
-        const uint32_t end = 0xaU << (2 * (5 + bypass));
-        pio_sm_put(pio0, SM, header);
-        pio_sm_put(pio0, SM, spread(requests[0] << 3) | 2);
-        pio_sm_put(pio0, SM, 0);
-        pio_sm_put(pio0, SM, end);
-        for (unsigned i = 0; i < n; ++i) {
-            uint32_t lo = pio_sm_get_blocking(pio0, SM) >> 16;
-            lo |= pio_sm_get_blocking(pio0, SM) & 0xffff0000u;
-            uint32_t hi = pio_sm_get_blocking(pio0, SM) >> (64 - clocks);
-            if (((lo >> 3) & 7) != 2)
-                return false;
-            if (i + 1 < n) {
-                busy_wait_at_least_cycles(24);
-                pio_sm_put(pio0, SM, header);
-                pio_sm_put_blocking(pio0, SM, spread(requests[i+1] << 3) | 2);
-                pio_sm_put_blocking(pio0, SM, 0);
-                pio_sm_put_blocking(pio0, SM, end);
-            }
-            values[i] = (lo >> 6) | (hi << 26);
-        }
-        return active == ARM_JTAG;
-    }
-    pio_sm_put(pio0, SM, swd_header(8, true));
-    pio_sm_put(pio0, SM, requests[0]);
-    pio_sm_put(pio0, SM, swd_header(4, false));
-    pio_sm_put(pio0, SM, 0);
-    for (unsigned i = 0; i < n; ++i) {
-        (void)pio_sm_get_blocking(pio0, SM);
-        unsigned ack = pio_sm_get_blocking(pio0, SM) >> 29;
-        if (ack != SWD_ACK_OK) {
-            driving = false;
-            (void)swd_wire_finish(rate, SWD_REQ_READ, NULL, ack, 8);
-            return false;
-        }
-        pio_sm_put(pio0, SM, swd_header(34, false));
-        pio_sm_put(pio0, SM, 0);
-        pio_sm_put(pio0, SM, 0);
-        if (i + 1 < n) {
-            pio_sm_put(pio0, SM, swd_header(8, true));
-            pio_sm_put_blocking(pio0, SM, requests[i+1]);
-            pio_sm_put_blocking(pio0, SM, swd_header(4, false));
-            pio_sm_put_blocking(pio0, SM, 0);
+    stream.first = pio_sm_get_blocking(pio0, SM);
+    stream.ticks = systick_hw->cvr;
+}
+
+/* PIO0 is exclusively owned throughout the MEM-AP lease. Swap its
+ * instruction RAM without changing the pins or reselecting the DP. */
+void pico2_sample_start(bool jtag, bool bypass, const uint8_t *requests, unsigned lanes,
+                        unsigned interval, unsigned groups)
+{
+    const pio_program_t *program = jtag ? &mem_jtag_program : &mem_swd_program;
+    pio_sm_set_enabled(pio0, SM, false);
+    pio_remove_program(pio0, &swd_program, swd_offset);
+    pio_remove_program(pio0, &jtag_program, jtag_offset);
+    unsigned off = pio_add_program(pio0, program);
+    stream.offset = off;
+    stream.jtag = jtag;
+    stream.bypass = bypass;
+    stream.n = lanes;
+    stream.groups = groups;
+    pio_sm_config cfg = jtag ? mem_jtag_program_get_default_config(off)
+                             : mem_swd_program_get_default_config(off);
+    sm_config_set_sideset_pins(&cfg, CLK);
+    sm_config_set_set_pins(&cfg, jtag ? TDI : MODE, jtag ? 2 : 1);
+    sm_config_set_out_pins(&cfg, jtag ? TDI : MODE, jtag ? 2 : 1);
+    sm_config_set_in_pins(&cfg, jtag ? TDO : MODE);
+    sm_config_set_in_shift(&cfg, true, true, 32);
+    sm_config_set_out_shift(&cfg, true, false, 32);
+    pio_sm_init(pio0, SM, off, &cfg);
+    /* 150 MHz PIO, five cycles per wire clock. Including the first
+     * hold iteration, mem_swd takes 248 cycles and mem_jtag takes
+     * 212 + 5*bypass cycles. Both include two real idle clocks. */
+    for (unsigned i = 0; i < lanes; ++i) {
+        unsigned cycles = (i + 1) * interval / lanes - i * interval / lanes;
+        if (jtag) {
+            unsigned hold = cycles - (212 + 5 * bypass);
+            stream.tx[i] = hold | (2U << 12) | (spread(requests[i]) << 17)
+                           | ((30U + bypass) << 23);
         } else {
-            pio_sm_put(pio0, SM, swd_header(1, true));
-            pio_sm_put_blocking(pio0, SM, 0);
+            stream.tx[i] = requests[i] | ((cycles - 248) << 8);
         }
-        uint32_t word = pio_sm_get_blocking(pio0, SM);
-        uint32_t tail = pio_sm_get_blocking(pio0, SM);
-        ok &= ((tail >> 30) & 1) == (unsigned)__builtin_parity(word);
-        values[i] = word;
     }
-    (void)pio_sm_get_blocking(pio0, SM);
-    driving = true;
-    return ok && active == SWD;
+    for (unsigned i = 0; i < 4; ++i)
+        pio_sm_put(pio0, SM, stream.tx[i % lanes]);
+    stream.left = groups * lanes - 4;
+    stream.next = 4 % lanes;
+    pio_sm_set_enabled(pio0, SM, true);
+    sample_first();
+}
+
+probex_status_t __attribute__((noinline)) pico2_sample_words(uint32_t *ticks, uint8_t *previous, uint8_t *lane, unsigned stride)
+{
+    *ticks = stream.ticks;
+    for (unsigned k = 0; k < stream.n; ++k) {
+        uint32_t lo = k ? pio_sm_get_blocking(pio0, SM) : stream.first;
+        if (stream.left) {
+            pio_sm_put(pio0, SM, stream.tx[stream.next]);
+            if (++stream.next == stream.n)
+                stream.next = 0;
+            --stream.left;
+        }
+        uint32_t hi = pio_sm_get_blocking(pio0, SM);
+        if ((lo & 7) != (stream.jtag ? 2U : 1U))
+            return stream.jtag && (lo & 7) == 1 ? PROBER_STATUS_BUSY : PROBER_STATUS_IO_FAULT;
+        uint32_t value = (lo >> 3) | (hi << (stream.jtag ? stream.bypass : 1));
+        if (!stream.jtag && (hi >> 31) != (unsigned)__builtin_parity(value))
+            return PROBER_STATUS_IO_FAULT;
+        if (previous)
+            probex_store_le32(previous, value);
+        previous = lane;
+        if (lane && k + 1 < stream.n)
+            lane = (uint8_t *)((uintptr_t)lane + stride);
+    }
+    if (--stream.groups)
+        sample_first();
+    if (pio0->fdebug & ((1U << PIO_FDEBUG_RXSTALL_LSB) |
+                        (stream.groups ? 1U << PIO_FDEBUG_TXSTALL_LSB : 0)))
+        return PROBER_STATUS_OVERFLOW;
+    return active == OFF ? PROBER_STATUS_CANCELLED : PROBER_STATUS_OK;
+}
+
+void pico2_sample_stop(void)
+{
+    /* Finish queued read-only scans in Idle before restoring the
+     * normal TAP driver. Never wait indefinitely on a reset or bad ACK. */
+    uint32_t start = time_us_32();
+    while (!(pio0->fdebug & (1U << PIO_FDEBUG_TXSTALL_LSB)) &&
+           active != OFF && time_us_32() - start < 80) {
+        if (!pio_sm_is_rx_fifo_empty(pio0, SM))
+            (void)pio_sm_get(pio0, SM);
+    }
+    pio_sm_set_enabled(pio0, SM, false);
+    pio_remove_program(pio0, stream.jtag ? &mem_jtag_program : &mem_swd_program, stream.offset);
+    swd_offset = pio_add_program(pio0, &swd_program);
+    jtag_offset = pio_add_program(pio0, &jtag_program);
+    pio_sm_init(pio0, SM, stream.jtag ? jtag_offset : swd_offset, &normal_config);
+    driving = !stream.jtag;
+    pio_sm_set_enabled(pio0, SM, true);
 }
 #endif

@@ -280,3 +280,94 @@ stop:
     out null, 32       side 1
     push block         side 1
 .wrap
+
+; Banked SWD reads. One command per word, LSB-first request then
+; 16-bit low hold count. Autopush at ACK + 29 bits. A bad ACK
+; stops before the data phase and returns a pair with invalid low bits.
+.program mem_swd
+.side_set 1
+.wrap_target
+    pull block          side 0
+    set x, 7            side 0
+req:
+    out pins, 1         side 0 [1]
+    jmp x-- req         side 1 [2]
+    set pindirs, 0      side 0 [1]
+    set x, 2            side 1 [2]
+ack:
+    nop                 side 0 [1]
+    nop                 side 1
+    in pins, 1          side 1
+    jmp x-- ack         side 1
+    mov x, ::isr        side 0
+    set y, 4            side 0
+    jmp x!=y fail       side 0
+    set x, 31           side 0
+bits:
+    nop                 side 0 [1]
+    nop                 side 1
+    in pins, 1          side 1
+    jmp x-- bits        side 1
+    nop                 side 0 [1]
+    nop                 side 1
+    in pins, 1          side 1 [1]
+    set pins, 0         side 0 [1]
+    out y, 16           side 1 [2]
+    ; Two SWDIO-low idle clocks, then hold SWCLK low.
+    set pindirs, 1      side 0 [1]
+    nop                 side 1 [2]
+    nop                 side 0 [1]
+    nop                 side 1 [2]
+    push block          side 0
+hold:
+    jmp y-- hold        side 0
+.wrap
+fail:
+    nop                 side 1 [2]
+stop:
+    push block          side 0
+    jmp stop            side 0
+
+; Banked JTAG-DP APACC. TX fields: hold:12, request loop count:5,
+; three TDI/TMS pairs, data loop count:5. TDO sampled on
+; the falling edge. One optional bypass clock after the data word.
+.program mem_jtag
+.side_set 1
+.wrap_target
+    pull block          side 0
+    out y, 12           side 0
+    set pins, 2         side 0
+    nop                 side 1 [1]
+    set pins, 0         side 0 [2]
+    nop                 side 1 [1]
+    nop                 side 0 [2]
+    nop                 side 1 [1]
+    out x, 5            side 0 [1]
+req:
+    out pins, 2         side 0
+    nop                 side 1 [1]
+    in pins, 1          side 0
+    jmp x-- req         side 0
+    out x, 5            side 0
+bits:
+    set pins, 0         side 0
+    nop                 side 1 [1]
+    in pins, 1          side 0
+    jmp x-- bits        side 0
+    set pins, 2         side 0
+    nop                 side 1 [1]
+    in pins, 1          side 0 [1]
+update:
+    set pins, 2         side 0
+    nop                 side 1 [1]
+    set pins, 0         side 0 [2]
+    nop                 side 1 [1]
+    push block          side 0
+    ; Two real Run-Test/Idle clocks. Pad the remaining budget low.
+    nop                 side 0 [1]
+    nop                 side 1 [1]
+    nop                 side 0 [2]
+    nop                 side 1 [1]
+hold:
+    jmp y-- hold        side 0
+.wrap

@@ -12,4 +12,6 @@ bool arm_stream_register(void);
 void arm_stream_unregister(void);
 probex_status_t arm_stream_begin(const probex_session_t *session, const uint8_t *p, bool vector);
 void arm_stream_run(void);
-bool pico2_sample_words(bool jtag, bool bypass, const uint8_t *requests, unsigned n, uint32_t *values);
+void pico2_sample_start(bool jtag, bool bypass, const uint8_t *requests, unsigned lanes, unsigned interval, unsigned groups);
+probex_status_t pico2_sample_words(uint32_t *ticks, uint8_t *previous, uint8_t *lane, unsigned stride);
+void pico2_sample_stop(void);
