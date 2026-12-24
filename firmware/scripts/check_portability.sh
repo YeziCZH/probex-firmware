@@ -471,6 +471,10 @@ gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-
     "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -DPROBEX_DM_CAPTURE_PIPELINE=1 \
     tests/riscv_dm_capture_test.c src/target/riscv/riscv_debug.c -o "${WORK}/riscv_dm_capture_test"
 "${WORK}/riscv_dm_capture_test"
+gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -DPROBEX_SBA_REGION_INCREMENT=1 \
+    tests/riscv_region_increment_test.c src/target/riscv/riscv_debug.c -o "${WORK}/riscv_region_increment_test"
+"${WORK}/riscv_region_increment_test"
 gcc -std=c11 -Wall -Wextra -Werror "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
     tests/riscv_wch_sram_test.c -o "${WORK}/riscv_wch_sram_test"
 "${WORK}/riscv_wch_sram_test"

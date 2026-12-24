@@ -56,7 +56,7 @@ target_include_directories(probex PRIVATE ${PROBEX_CORE_INCLUDE_DIRS}
     ${usb}/port/rp2040 ${usb}/core ${usb}/common ${usb}/class/cdc ${usb}/osal)
 target_compile_definitions(probex PRIVATE
     PROBEX_ENABLE_CJTAG=1 PROBEX_ENABLE_WCH=1 PROBEX_WCH_SDI_NATIVE_CLOCK=1 PROBEX_WCH_PIO=1 PROBEX_USE_SCAN_OVERLAY=0
-    PROBEX_JTAG_UNALIGNED_BURST=1
+    PROBEX_JTAG_UNALIGNED_BURST=1 PROBEX_SBA_REGION_INCREMENT=1
     PROBEX_ENABLE_ARM_NATIVE_DEBUG=1 PROBEX_ARM_MEM_PIPELINE=1
     # The RP DCD delivers individual FS packets. Buffer a maximum frame
     # while the preceding command is still driving the debug port.

@@ -314,3 +314,25 @@ including the index and CRC. Terminal counters follow encoding 6.
 For example, (0x20008400, 16) followed by (0x20008440, 4) returns
 five words per group. Each block holds 51 timestamps and 255 words.
 The second region starts at output offset 16 within each group.
+
+### RISC-V mixed-region sampling
+
+Use the existing RISC-V 0x2D request. For 8–64 bytes of aligned 32-bit
+SBA reads, adjacent words share one SBADDRESS0 write, including across
+descriptor boundaries. Regions retain request order. The probe verifies
+READONDATA and SBAUTOINCREMENT with READONADDR off before the first read.
+Unsupported modes fall back to explicit address writes. Purely sparse
+sets retain their existing path. The last value is collected only after
+checked shutdown of automatic reads.
+
+For N words in R contiguous runs, the steady-state loop issues N+R DMI
+requests per set instead of 2N. Four adjacent words and one isolated word
+take seven requests instead of ten. This count excludes frame setup,
+status, drain, the final data read and USB. It is not a throughput result.
+
+For these layouts with a nonzero period up to 250 us and automatic frame
+sizing, the first sample is returned immediately. Later frames target
+up to 1 ms of requested samples, capped at 32 sets and the negotiated
+payload limit. Explicit frame limits still apply. Each set carries a raw
+64-bit timestamp and uncompressed values. Capture uses the foreground
+DMI pipeline. No atomic target snapshot or timing guarantee is implied.

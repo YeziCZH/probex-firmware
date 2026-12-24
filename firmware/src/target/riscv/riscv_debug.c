@@ -3934,7 +3934,31 @@ probex_status_t riscv_debug_sample_regions_sba(const riscv_debug_sample_region_t
     }
 #endif
     active_width = (access_size == 0xFFU) ? regions[0].access_size : access_size;
-    status = rd_configure_sba(active_width, true, false, false);
+    bool increment = false;
+    uint8_t *bus_tail = NULL;
+    status = PROBER_STATUS_UNAVAILABLE;
+#ifdef PROBEX_SBA_REGION_INCREMENT
+    /* READONDATA without READONADDR lets the next range retrieve the
+     * previous range's last word without ever reading across a gap. */
+    if (access_size == 4U && sample_bytes <= 64U && g_rd_debug.info.sbasize <= 64U) {
+        bool adjacent = false;
+        for (index = 0; index < region_count; ++index) {
+            const riscv_debug_sample_region_t *r = &regions[index];
+            if (r->address + r->length > UINT32_MAX) {
+                adjacent = false; /* Do not carry into SBADDRESS1. */
+                break;
+            }
+            adjacent |= r->length > 4U || (index && regions[index - 1].address +
+                                          regions[index - 1].length == r->address);
+        }
+        if (adjacent) {
+            status = rd_configure_sba(4U, false, true, true);
+            increment = status == PROBER_STATUS_OK;
+        }
+    }
+#endif
+    if (status == PROBER_STATUS_UNAVAILABLE)
+        status = rd_configure_sba(active_width, true, false, false);
     /* All regions fit below 4 GiB. Clear any high bits left by a prior access
      * before either the worker or the foreground starts writing SBADDRESS0. */
     if (status == PROBER_STATUS_OK && g_rd_debug.info.sbasize > 32U) {
@@ -3944,7 +3968,7 @@ probex_status_t riscv_debug_sample_regions_sba(const riscv_debug_sample_region_t
         status = rd_pipeline_begin(&pipeline);
     }
     bool ran_batch = false;
-    bool batch_allowed = period_cycles == 0U || buffered_paced;
+    bool batch_allowed = !increment && (period_cycles == 0U || buffered_paced);
     if (status == PROBER_STATUS_OK && batch_allowed && period_cycles <= UINT32_MAX && access_size != 0xFFU) {
         debug_dmi_sample_region_t plan[RISCV_DEBUG_SAMPLE_REGION_MAX];
         for (index = 0U; index < region_count; ++index) {
@@ -3990,6 +4014,7 @@ probex_status_t riscv_debug_sample_regions_sba(const riscv_debug_sample_region_t
         const uint64_t sample_start = now;
         probex_store_le64(records, now);
         uint8_t *destination = records + 8U;
+        uint32_t next_address = UINT32_MAX;
         for (index = 0U; status == PROBER_STATUS_OK && index < region_count; ++index) {
             const riscv_debug_sample_region_t *region = &regions[index];
             const uint8_t width = access_size == 0xFFU ? region->access_size : access_size;
@@ -4003,15 +4028,24 @@ probex_status_t riscv_debug_sample_regions_sba(const riscv_debug_sample_region_t
                 active_width = width;
             }
             for (uint32_t remaining = region->length; status == PROBER_STATUS_OK && remaining != 0U; remaining -= width) {
-                status = rd_pipeline_write(&pipeline, DMI_DM_SBADDRESS0, address, &completed);
-                if (status == PROBER_STATUS_OK) {
-                    status = consume_region_read(&completed, &pending_data, pending_width);
+                if (!increment || address != next_address) {
+                    status = rd_pipeline_write(&pipeline, DMI_DM_SBADDRESS0, address, &completed);
+                    if (status == PROBER_STATUS_OK && (!increment || pending_data))
+                        status = consume_region_read(&completed, &pending_data, pending_width);
                 }
                 if (status == PROBER_STATUS_OK) {
-                    status = rd_pipeline_read(&pipeline, DMI_DM_SBDATA0, NULL);
+                    status = rd_pipeline_read(&pipeline, DMI_DM_SBDATA0, pending_data ? &completed : NULL);
+                    if (status == PROBER_STATUS_OK && pending_data)
+                        status = consume_region_read(&completed, &pending_data, pending_width);
                 }
                 if (status == PROBER_STATUS_OK) {
-                    pending_data = destination;
+                    /* The first READONDATA response is stale. Subsequent
+                     * responses lag by one bus read plus one DMI scan. */
+                    pending_data = increment ? bus_tail : destination;
+                    if (increment) {
+                        bus_tail = destination;
+                        next_address = address + width;
+                    }
                     pending_width = width;
                     address += width;
                     destination += width;
@@ -4065,7 +4099,15 @@ probex_status_t riscv_debug_sample_regions_sba(const riscv_debug_sample_region_t
         status = PROBER_STATUS_INTERNAL_FAULT;
     }
 
-    cleanup_status = (status == PROBER_STATUS_OK && ran_batch) ? rd_disable_ready_sba(active_width, generation) : rd_disable_sba_streaming(active_width);
+    cleanup_status = (status == PROBER_STATUS_OK && (ran_batch || increment)) ?
+        rd_disable_ready_sba(active_width, generation) : rd_disable_sba_streaming(active_width);
+    /* Only read the tail after verified shutdown of automatic bus reads. */
+    if (increment && status == PROBER_STATUS_OK && cleanup_status == PROBER_STATUS_OK) {
+        uint32_t last;
+        status = rd_dmi_read(DMI_DM_SBDATA0, &last);
+        if (status == PROBER_STATUS_OK)
+            rd_store_le_value(bus_tail, 4U, last);
+    }
     if (cleanup_status != PROBER_STATUS_OK) {
         status = cleanup_status;
     }
