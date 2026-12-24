@@ -475,7 +475,10 @@ static bool recover_mem_wait(uint8_t *read)
 
     if (read)
         probex_store_le32(read, value);
-    s_mem_extra_idle = MIN(ARM_JTAG_MAX_EXTRA_IDLE, MAX(4U, s_mem_extra_idle * 2U));
+    /* Only tune DRW bursts while the incrementing memory AP is selected.
+     * A slow DCRSR transfer in the banked core window is unrelated. */
+    if (s_ap != UINT32_MAX)
+        s_mem_extra_idle = MIN(ARM_JTAG_MAX_EXTRA_IDLE, MAX(4U, s_mem_extra_idle * 2U));
     return true;
 }
 
@@ -569,6 +572,26 @@ probex_status_t arm_jtag_core_end(uint8_t ap)
     return PROBER_STATUS_OK;
 }
 
+/* Each APACC scan returns the result of its predecessor. WAIT discards
+ * only the incoming request. Never repeat an accepted write. */
+static bool ap_scan(unsigned opcode, uint32_t payload, uint8_t *previous)
+{
+    uint64_t rx;
+    if (!dr_frame(opcode, payload, previous != NULL, &rx))
+        return false;
+    if (response_ack(rx) == ARM_JTAG_ACK_WAIT) {
+        if (!recover_mem_wait(previous) || !instruction(ARM_JTAG_IR_APACC) ||
+            !dr_frame(opcode, payload, false, &rx))
+            return false;
+        previous = NULL;
+    }
+    if (!response_ok(response_ack(rx)))
+        return false;
+    if (previous)
+        probex_store_le32(previous, response_word(rx));
+    return true;
+}
+
 /* The caller holds the DHCSR window in AP bank 1. A selector write is
  * issued once, even if the core needs more than one DHCSR poll. */
 probex_status_t arm_jtag_core_read(unsigned offset, uint32_t *value, const uint8_t *selector)
@@ -582,7 +605,7 @@ probex_status_t arm_jtag_core_read(unsigned offset, uint32_t *value, const uint8
     /* BD1 write = 010, BD0/BD2 read = 001/101 in JTAG-DP request order. */
     if (!instruction(ARM_JTAG_IR_APACC) ||
         (selector && (!dr_frame(2U, *selector, false, &response) || !response_ok(response_ack(response)))) ||
-        !dr_frame(1U | (offset >> 1U), 0U, false, &response) || !response_ok(response_ack(response)) ||
+        !ap_scan(1U | (offset >> 1U), 0U, NULL) ||
         !drain_read_with_status(data))
         return memory_fault();
     *value = probex_load_le32(data);
@@ -647,33 +670,13 @@ static bool mem_burst(unsigned words, const uint8_t *write, uint8_t *read)
     return true;
 }
 
-/* Each APACC scan returns the result of its predecessor. WAIT discards
- * only the incoming request. Never repeat an accepted DRW write. */
-static bool tar_scan(unsigned opcode, uint32_t payload, uint8_t *previous)
-{
-    uint64_t rx;
-    if (!dr_frame(opcode, payload, previous != NULL, &rx))
-        return false;
-    if (response_ack(rx) == ARM_JTAG_ACK_WAIT) {
-        if (!recover_mem_wait(previous) || !instruction(ARM_JTAG_IR_APACC) ||
-            !dr_frame(opcode, payload, false, &rx))
-            return false;
-        previous = NULL;
-    }
-    if (!response_ok(response_ack(rx)))
-        return false;
-    if (previous)
-        probex_store_le32(previous, response_word(rx));
-    return true;
-}
-
 /* TAR was set to zero without accessing memory. Reading it clears the
  * stale AP read payload on TDO before driving the address and write data
  * on TDI. The first DRW checks the new TAR write's ACK. */
 static bool select_split_window(uint32_t address)
 {
     uint8_t echo[4];
-    return tar_scan(ARM_JTAG_TAR_R, 0U, NULL) && tar_scan(ARM_JTAG_TAR_W, address, echo) &&
+    return ap_scan(ARM_JTAG_TAR_R, 0U, NULL) && ap_scan(ARM_JTAG_TAR_W, address, echo) &&
            probex_load_le32(echo) == 0U;
 }
 
@@ -720,14 +723,14 @@ probex_status_t arm_jtag_memory(uint8_t ap, uint32_t address, unsigned words,
         uint8_t cursor[4];
         uint8_t *last = read ? read + 4U * (offset - 1U) : NULL;
         if (split && write) {
-            if (!tar_scan(ARM_JTAG_TAR_R, 0U, NULL))
+            if (!ap_scan(ARM_JTAG_TAR_R, 0U, NULL))
                 goto fault;
             last = cursor;
         }
         /* Capture the final DRW or TAR with TDI data held low on links
          * that cannot reliably shift two changing payloads together. */
         if (offset < words) {
-            if (!tar_scan(ARM_JTAG_TAR_W, split ? 0U : address, last))
+            if (!ap_scan(ARM_JTAG_TAR_W, split ? 0U : address, last))
                 goto fault;
         } else if (!drain(last)) {
             goto fault;

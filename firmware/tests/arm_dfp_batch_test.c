@@ -1008,7 +1008,7 @@ int main(void)
     assert(handle_get_dfp_caps(&session, &caps_request, &s_reply) == PROBER_STATUS_OK);
     assert(s_reply.body_length == 12U && s_reply.body[0] == 1U && s_reply.body[1] == 16U);
     assert(probex_load_le16(s_reply.body + 2U) == 0U && probex_load_le16(s_reply.body + 4U) == 0x5bdbU);
-    assert(probex_load_le16(s_reply.body + 6U) == 0x5ef5U && probex_load_le32(s_reply.body + 8U) == 20000U);
+    assert(probex_load_le16(s_reply.body + 6U) == 0xdef5U && probex_load_le32(s_reply.body + 8U) == 20000U);
 
     assert(run(k_mixed, sizeof(k_mixed), 256U) == PROBER_STATUS_OK);
     check_prefix(3U, UINT16_MAX, 0U);

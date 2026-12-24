@@ -708,9 +708,11 @@ WCH 主机按接口能力位启用原生事务和停机采集（位 60–63）�
 | `4` | ADIv5 MEM-AP（`kind 5`） | `12` | SWJ 引脚直接控制（`0x0D`） |
 | `5` | 从 Run-Test/Idle 附接 JTAG | `13` | Cortex-M 原生调试（`0x0E`） |
 | `6` | 完整 DP/AP 访问（`kind 6`） | `14` | `CORE_REGISTER_BATCH`（`0x09`）最多 32 项只读 |
-| `7` | 可恢复的逐项目标错误（`0x80` 标志） | — | — |
+| `7` | 可恢复的逐项目标错误（`0x80` 标志） | `15` | JTAG 核寄存器读取时处理 WAIT |
 
-> 位 14（`0x4000`）允许在对应链路的 `0x09` 请求中一次读取最多 32 个寄存器。未公布该位时，或请求中包含写操作时，最多 16 项。`0x0B` 的 `max_ops` 不变。akaLink Lite、HSLink Pro、HPM5301EVK Lite 和 HPM5300EVK 均启用此能力，在启用原生调试时公布 `swd_flags = 0x7BDB`、`jtag_flags = 0x7EF5`（未启用原生调试时为 `0x5BDB` / `0x5EF5`）。
+> `jtag_flags` 位 15（`0x8000`）表示分组读取核寄存器时可以处理写选择器后返回的 WAIT。未公布该位时，JTAG 高于 1 MHz 应逐项读取。位 14 仅说明单包容量。
+
+> 位 14（`0x4000`）允许在对应链路的 `0x09` 请求中一次读取最多 32 个寄存器。未公布该位时，或请求中包含写操作时，最多 16 项。`0x0B` 的 `max_ops` 不变。akaLink Lite、HSLink Pro、HPM5301EVK Lite 和 HPM5300EVK 均启用此能力，在启用原生调试时公布 `swd_flags = 0x7BDB`、`jtag_flags = 0xFEF5`（未启用原生调试时为 `0x5BDB` / `0xDEF5`）。
 > 启用完整 DFP 与原生调试但未启用位 14 的板型公布 `swd_flags = 0x3BDB`、`jtag_flags = 0x3EF5`（未启用原生调试时为 `0x1BDB` / `0x1EF5`）。
 
 #### `0x0B EXECUTE_DAP_BATCH`
