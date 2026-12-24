@@ -170,3 +170,21 @@ shorter predictor independently for each block, breaking ties in favor of
 ZigZag. It falls back to the 1287-byte timing layout if packing does not
 save bytes, or to raw if any timing residual cannot fit. Always check
 length before decoding and verify the CRC for packed blocks.
+
+### Banked multi-word sampling
+
+Append a u8 lane mask (1–15) and u8 period in microseconds (5 or 10)
+to the 14-byte ARM 0x10 body. Use encoding 2 and a 16-byte aligned base.
+Bit i selects the word at base + 4*i using BD0–BD3. Each 256-frame block
+shares a time axis. The timestamp marks the start of the group. Reads are
+ordered by address, sequential, and not an atomic snapshot. The period is
+a request. Check terminal counters for overruns on the actual target.
+
+Each vector body starts with first group index and first timestamp (u32),
+mask, period and time width (u8 each). Next come 255 signed byte residuals
+relative to period * 150 cycles for width 1, or 255 absolute u32 timestamps
+for width 4. For each enabled lane, read a u16 payload length, that many
+bytes, then a u32 CRC32 over the reconstructed single-lane raw block. Length
+1024 means 256 raw words. Shorter payloads use the first word, predictor,
+64 tag bytes and encoded changes as above. The 12-byte terminal counters
+are in groups. The original 14-byte command and responses are unchanged.

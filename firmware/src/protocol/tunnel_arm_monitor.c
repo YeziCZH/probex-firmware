@@ -64,10 +64,10 @@ probex_status_t tunnel_arm_periodic_dump_handle(const probex_session_t *session,
 {
 #ifdef PROBEX_ARM_WORKER
     if (request->opcode == ARM_OP_SAMPLE_STREAM) {
-        probex_status_t status = request->body_length == 14U ? arm_monitor_transport(probex_load_le32(request->body))
+        probex_status_t status = (request->body_length == 14U || request->body_length == 16U) ? arm_monitor_transport(probex_load_le32(request->body))
                                                              : PROBER_STATUS_LENGTH_MISMATCH;
         if (status == PROBER_STATUS_OK)
-            status = arm_stream_begin(session, request->body);
+            status = arm_stream_begin(session, request->body, request->body_length == 16U);
         reply->deferred = status == PROBER_STATUS_OK;
         return reply_status(reply, request->opcode, status);
     }

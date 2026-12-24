@@ -530,6 +530,8 @@ probex_status_t arm_jtag_sample_begin(uint8_t ap, uint32_t address)
     return PROBER_STATUS_OK;
 }
 
+bool arm_jtag_sample_bypass(void) { return s_bypass_taps != 0U; }
+
 probex_status_t arm_jtag_timer_begin(uint8_t ap, uint32_t address, bool banked)
 {
     if (!fast_geometry())

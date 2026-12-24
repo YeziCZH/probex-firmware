@@ -442,3 +442,71 @@ unsigned probex_wire_arm_jtag_mem_batch(bool bypass, unsigned words, const uint8
     }
     return words;
 }
+
+#ifdef PROBEX_ARM_WORKER
+#include "arm_worker.h"
+
+/* APACC stays on bank 1. SWD overlaps the next header with incoming
+ * data. JTAG needs a gap after Update-DR for the target AP to finish. */
+bool pico2_sample_words(bool jtag, bool bypass, const uint8_t *requests, unsigned n, uint32_t *values)
+{
+    bool ok = true;
+    if (jtag) {
+        const unsigned clocks = 47;
+        const uint32_t header = ((clocks - 1) << 16) | (clocks & 15);
+        const uint32_t end = 0xaU << (2 * (5 + bypass));
+        pio_sm_put(pio0, SM, header);
+        pio_sm_put(pio0, SM, spread(requests[0] << 3) | 2);
+        pio_sm_put(pio0, SM, 0);
+        pio_sm_put(pio0, SM, end);
+        for (unsigned i = 0; i < n; ++i) {
+            uint32_t lo = pio_sm_get_blocking(pio0, SM) >> 16;
+            lo |= pio_sm_get_blocking(pio0, SM) & 0xffff0000u;
+            uint32_t hi = pio_sm_get_blocking(pio0, SM) >> (64 - clocks);
+            if (((lo >> 3) & 7) != 2)
+                return false;
+            if (i + 1 < n) {
+                busy_wait_at_least_cycles(24);
+                pio_sm_put(pio0, SM, header);
+                pio_sm_put_blocking(pio0, SM, spread(requests[i+1] << 3) | 2);
+                pio_sm_put_blocking(pio0, SM, 0);
+                pio_sm_put_blocking(pio0, SM, end);
+            }
+            values[i] = (lo >> 6) | (hi << 26);
+        }
+        return active == ARM_JTAG;
+    }
+    pio_sm_put(pio0, SM, swd_header(8, true));
+    pio_sm_put(pio0, SM, requests[0]);
+    pio_sm_put(pio0, SM, swd_header(4, false));
+    pio_sm_put(pio0, SM, 0);
+    for (unsigned i = 0; i < n; ++i) {
+        (void)pio_sm_get_blocking(pio0, SM);
+        unsigned ack = pio_sm_get_blocking(pio0, SM) >> 29;
+        if (ack != SWD_ACK_OK) {
+            driving = false;
+            (void)swd_wire_finish(rate, SWD_REQ_READ, NULL, ack, 8);
+            return false;
+        }
+        pio_sm_put(pio0, SM, swd_header(34, false));
+        pio_sm_put(pio0, SM, 0);
+        pio_sm_put(pio0, SM, 0);
+        if (i + 1 < n) {
+            pio_sm_put(pio0, SM, swd_header(8, true));
+            pio_sm_put_blocking(pio0, SM, requests[i+1]);
+            pio_sm_put_blocking(pio0, SM, swd_header(4, false));
+            pio_sm_put_blocking(pio0, SM, 0);
+        } else {
+            pio_sm_put(pio0, SM, swd_header(1, true));
+            pio_sm_put_blocking(pio0, SM, 0);
+        }
+        uint32_t word = pio_sm_get_blocking(pio0, SM);
+        uint32_t tail = pio_sm_get_blocking(pio0, SM);
+        ok &= ((tail >> 30) & 1) == (unsigned)__builtin_parity(word);
+        values[i] = word;
+    }
+    (void)pio_sm_get_blocking(pio0, SM);
+    driving = true;
+    return ok && active == SWD;
+}
+#endif
