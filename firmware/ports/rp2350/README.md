@@ -17,7 +17,7 @@
 | GP5 | 7 | JTAG TDO |
 | GP6 | 9 | 可选 nRESET，开漏，目标侧上拉 |
 
-SWD 只需 GP3、GP4 和 GND。PIO0 SM0 执行 SWD 与四线 JTAG，支持 Arm、RISC-V JTAG 和 Raw JTAG。两种接口均可请求 100 kHz、500 kHz、1 至 12 MHz 的整数档以及 15、20、25、30 MHz。每位用四个 PIO 周期。JTAG 每 16 位自动收发一组，使用 FIFO 流水传输。SWD 每组最多 64 位，由 PIO 控制 SWDIO 方向，换向或组间时钟可停低。档位代表引脚时钟。Raw JTAG 每拍发送两位 TMS/TDI 并返回一位 TDO，USB 带宽和命令往返都会限制端到端吞吐量。计时基于 1 µs 硬件计时器，协议周期数由微秒换算。
+SWD 只需 GP3、GP4 和 GND。PIO0 SM0 执行 SWD 与四线 JTAG，支持 Arm、RISC-V JTAG 和 Raw JTAG。两种接口均可请求 100 kHz、500 kHz、1 至 12 MHz 的整数档以及 15、20、25、30 MHz。Arm JTAG 在 25 和 30 MHz 档每位用五个 PIO 周期，其他模式和档位每位用四个 PIO 周期。JTAG 每 16 位自动收发一组，使用 FIFO 流水传输。SWD 每组最多 64 位，由 PIO 控制 SWDIO 方向，换向或组间时钟可停低。档位代表引脚时钟。Raw JTAG 每拍发送两位 TMS/TDI 并返回一位 TDO，USB 带宽和命令往返都会限制端到端吞吐量。计时基于 1 µs 硬件计时器，协议周期数由微秒换算。
 
 cJTAG OScan1 使用 GP3、GP4 和 GND，GP2 和 GP5 保持高阻。沿用 ProbeX Lite 的长格式激活序列，以约 100 kHz 进入 OScan1。PIO1 SM0 在每个逻辑位依次发送反相 TDI 和 TMS，在第三拍之前释放 GP3 并采样 TDO。TCKC 档位与 JTAG 相同，20 MHz 及以上旁路 GP3 输入同步器。30 MHz 对应连续扫描时 10 Mbit/s 的逻辑位速率。实际目标的 TMSC 驱动与换向时序仍需验证。
 
@@ -60,9 +60,9 @@ cmake --build firmware/build/pico2
 
 SWD 板内测试在 10、12、15、20、25、30 MHz 各进行 32,768 次模拟读取和 32 位输出回采，均无错误。另测了 1 至 64 位序列、错误奇偶校验、WAIT 和 FAULT。SRAM 测试程序在接收阶段将 GP3 输出切到 PIO1 生成应答，由 PIO0 采样并检查方向状态。两者共用系统时钟，未验证外部目标的总线交接和 DPIDR 读取。
 
-SWD 在 100 kHz 至 6 MHz 档用产生 SWCLK 上升沿的同一条 PIO 指令采样，避免错过 STM32F103 的应答。7 MHz 及以上的 SWD 和所有 JTAG 档位在上升沿后一个 PIO 周期采样。20、25、30 MHz 档对相应输入（GP3 SWDIO 或 GP5 TDO）旁路 PIO 输入同步器，要求数据满足同步采样时序。短接回环通过只表明当前板卡与连线在测试条件下能正确传输。外部目标的输出延迟、布线和负载会影响最高可靠频率。
+SWD 在 100 kHz 至 6 MHz 档用产生 SWCLK 上升沿的同一条 PIO 指令采样，避免错过 STM32F103 的应答。Arm JTAG 在 25 和 30 MHz 档用产生 TCK 下降沿的指令采样 TDO，延长目标输出的建立时间。其余 JTAG 档位和 7 MHz 及以上的 SWD 在上升沿后一个 PIO 周期采样。20、25、30 MHz 档对相应输入（GP3 SWDIO 或 GP5 TDO）旁路 PIO 输入同步器，要求数据满足同步采样时序。短接回环通过只表明当前板卡与连线在测试条件下能正确传输。外部目标的输出延迟、布线和负载会影响最高可靠频率。
 
-接入支持 30 MHz 的 SWD 目标后，可用 `python3 firmware/tests/pico2_usb_smoke.py --swd-target` 正反向遍历 18 档并核对 DPIDR。该检查不写目标内存。
+接入支持 30 MHz 的 SWD 目标后，可用 `python3 firmware/tests/pico2_usb_smoke.py --swd-target` 正反向遍历 18 档并核对 DPIDR。连接 STM32F103ZE 后也可用 `--f103-jtag` 通过 Arm JTAG-DP 核对 IDCODE 和 CPUID。这两项检查均不写目标内存。
 
 验证外部回环时，断开目标，短接 GP2 和 GP5，执行以下命令。测试覆盖 18 个时钟档位，每档 16 种长度，逐位比较 TDI 与 TDO。连接目标前移除短接线。
 

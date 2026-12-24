@@ -99,12 +99,15 @@ static bool start(enum link link, uint32_t hz)
     // rates. Keep the delayed sample at high rates for input setup time.
     if (swd && hz <= 6000000U)
         sm_config_set_wrap(&cfg, swd_offset + swd_offset_early, swd_offset + swd_offset_count);
+    bool late = link == ARM_JTAG && hz >= 25000000U;
+    if (late)
+        sm_config_set_wrap(&cfg, jtag_offset + jtag_offset_late, jtag_offset + jtag_offset_count);
     sm_config_set_sideset_pins(&cfg, CLK);
     sm_config_set_out_pins(&cfg, swd ? MODE : TDI, swd ? 1 : 2);
     sm_config_set_in_pins(&cfg, swd ? MODE : TDO);
     sm_config_set_in_shift(&cfg, true, true, swd ? 32 : 16);
     sm_config_set_out_shift(&cfg, true, true, 32);
-    sm_config_set_clkdiv(&cfg, (float)probex_board_info()->cpu_clock_hz / (4 * hz));
+    sm_config_set_clkdiv(&cfg, (float)probex_board_info()->cpu_clock_hz / ((late ? 5 : 4) * hz));
     if (pio_sm_init(pio0, SM, swd ? swd_offset : jtag_offset, &cfg) != PICO_OK)
         return false;
     const unsigned mask = (1u << TDI) | (1u << MODE) | (1u << CLK);

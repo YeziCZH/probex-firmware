@@ -67,6 +67,25 @@ def swd_target(dev):
         request(dev, tag + 1, 1, struct.pack("<BBBH", 2, 2, 0, 8180))
 
 
+def f103_jtag(dev):
+    """Check the two-TAP STM32F103ZE chain and an AP read across all rates."""
+    rates = (100000, 500000, *(mhz * 1000000 for mhz in SCAN_MHZ))
+    tag = 6
+    try:
+        for hz in rates + rates[::-1]:
+            # The Cortex-M3 DAP is followed by a 5-bit boundary-scan TAP.
+            ident = request(dev, tag, 6, struct.pack("<IB3x", hz, 5), tunnel=3)
+            tag += 1
+            body = struct.pack("<IIHBB", hz, 0xE000ED00, 1, 0, 0)
+            cpuid = request(dev, tag, 3, body, tunnel=3)
+            tag += 1
+            if ident != struct.pack("<I", 0x3BA00477) or cpuid != struct.pack("<I", 0x411FC231):
+                raise RuntimeError(f"unexpected STM32F103ZE response at {hz} Hz")
+        print(f"JTAG IDCODE and CPUID passed {len(rates)} rates in both directions")
+    finally:
+        request(dev, tag + 1, 1, struct.pack("<BBBH", 2, 2, 0, 8180))
+
+
 def waveform(dev, mode, mhz):
     """Generate repeatable bursts for an external logic analyzer."""
     hz = mhz * 1000000
@@ -205,6 +224,8 @@ if __name__ == "__main__":
     tests.add_argument("--loopback", action="store_true",
                         help="requires GP2 wired to GP5 with no target connected")
     tests.add_argument("--oscan1", action="store_true", help="cJTAG command checks without a target")
+    tests.add_argument("--f103-jtag", action="store_true",
+                       help="check STM32F103ZE JTAG IDCODE and CPUID at all rates")
     tests.add_argument("--swd-target", action="store_true",
                        help="read DPIDR from an attached SWD target at 100 kHz through 30 MHz and back")
     tests.add_argument("--sdi-batch", action="store_true",
@@ -224,6 +245,8 @@ if __name__ == "__main__":
         smoke(device)
         if args.loopback:
             loopback(device)
+        elif args.f103_jtag:
+            f103_jtag(device)
         elif args.swd_target:
             swd_target(device)
         elif args.rvswd_batch or args.sdi_batch:
