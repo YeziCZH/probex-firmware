@@ -1,12 +1,18 @@
 # ProbeX on Raspberry Pi Pico 2（RP2350）
 
-实验移植，使用 Pico 2 的 Cortex-M33 核心 0、150 MHz 系统时钟和 USB Full Speed。构建目标是非无线版 Pico 2。已在一块 4 MiB Flash 的 RP2350 板上连接 STM32F103ZET6 验证 SWD 和 JTAG。独立构建，不包含在 HPM 发布包中。
+实验移植，使用 Pico 2 的两个 Cortex-M33 核心、150 MHz 系统时钟和 USB Full Speed。构建目标是非无线版 Pico 2。已在一块 4 MiB Flash 的 RP2350 板上连接 STM32F103ZET6 验证 SWD 和 JTAG。独立构建，不包含在 HPM 发布包中。
 
 固件保存在 Flash，启动时通过 Pico SDK 的 `copy_to_ram` 布局将 USB、协议分发、DAP 等代码复制到 SRAM。主栈预留 16 KiB。启用 Cortex-M 原生调试和最多 32 项的只读寄存器窗口。SWD 和 JTAG 对同一 AP 的多项 32 位 MEM-AP 批处理共用 CSW 配置，逐项检查状态。SWD 只在同一批内复用相同地址的 TAR，每项都重新访问 DRW 并检查状态。带错误恢复标志的操作仍走通用路径。
 
 Vendor IN（EP1）和 OUT（EP2）各使用两个 64 字节的 USB DPRAM 硬件缓冲区。EP1 IN 占用 CherryUSB 原有 1024 字节预留区的前 128 字节，EP2 OUT 使用接下来的 128 字节。端点中断在清除完成位之前读取缓冲区编号。CDC 和 EP0 仍由原驱动处理。构建时从 CherryUSB 生成本地中断适配文件，更新依赖时须检查预留区和中断入口。
 
 主机可用两个不同的 tag 连续提交独立请求，再按序接收回复。USB 发送第一个应答时，固件可在第二个缓冲区构建下一帧。每次最多连续处理两帧，保留 CDC 和看门狗服务机会。双请求会增加排队时间，依赖前一项结果的操作仍应逐项等待。
+
+## ARM 双核调度
+
+默认启用 `PROBEX_PICO2_ARM_WORKER`。Core 0 解析请求并借出请求和回复缓冲区，通过共享 SRAM 发布一个命令后用 WFE 等待通知，USB 中断仍可收发数据。Core 1 使用独立的 16 KiB 栈和 SRAM 中的专用中断向量表，执行 ARM 隧道处理器，包括 SWD/JTAG、寄存器、运行控制、周期采样和 RTT，处理完成后用 SEV 唤醒 Core 0。USB 复位在任务执行期间通过硬件门铃通知 Core 1 释放调试引脚。空闲时的会话管理和其他隧道留在 Core 0。
+
+每次只有一个 ARM 命令占用调试总线，定时采样的时间戳在探针上产生。RTT 与寄存器请求须等待采样批次完成，USB 可同时传输上一批结果。可用 `-DPROBEX_PICO2_ARM_WORKER=OFF` 构建单核对照版。
 
 ## 接线
 

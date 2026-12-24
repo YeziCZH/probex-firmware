@@ -12,6 +12,9 @@
 #include "board_hal.h"
 #include "debug_transport.h"
 #include "probex_usb.h"
+#ifdef PROBEX_ARM_WORKER
+#include "arm_worker.h"
+#endif
 #include "probex_usb_latency.h"
 #include "probex_vendor_tx_slots.h"
 #include "tunnel_arm_protocol.h"
@@ -220,7 +223,11 @@ static const tunnel_descriptor_t s_tunnels[] = {
     [PROBER_TUNNEL_JTAG] = {tunnel_jtag_handle, JTAG_TUNNEL_MAJOR, JTAG_TUNNEL_MINOR, 0U},
     [PROBER_TUNNEL_ARM] = {
 #if PROBEX_ENABLE_ARM
+#ifdef PROBEX_ARM_WORKER
+        arm_worker_submit, 1U, 1U, 0U,
+#else
         tunnel_arm_handle, 1U, 1U, 0U,
+#endif
 #else
         NULL, 0U, 0U, 0U,
 #endif

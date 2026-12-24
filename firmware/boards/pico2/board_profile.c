@@ -5,6 +5,9 @@
 #include "pico/bootrom.h"
 #include "probex_build_info.h"
 #include "probex_usb.h"
+#ifdef PROBEX_ARM_WORKER
+#include "arm_worker.h"
+#endif
 
 enum { RESET_PIN = 6 };
 #define SCAN_MHZ_BITMAP (0x1fffU | (1U << 15) | (1U << 20) | (1U << 25) | (1U << 30))
@@ -35,6 +38,9 @@ void probex_board_init(void)
     gpio_init(RESET_PIN);
     gpio_disable_pulls(RESET_PIN);
     probex_board_debug_pins_release();
+#ifdef PROBEX_ARM_WORKER
+    arm_worker_init();
+#endif
 }
 
 bool probex_board_target_reset(uint8_t op, bool *asserted)

@@ -3,6 +3,9 @@
  * SPDX-License-Identifier: BSD-3-Clause
  */
 #include "probex_usb.h"
+#ifdef PROBEX_ARM_WORKER
+#include "arm_worker.h"
+#endif
 #include "probex_usb_latency.h"
 #include "board_hal.h"
 #include "paced_trace.h"
@@ -459,8 +462,11 @@ static void invalidate_usb_session(void)
     s_reboot_after_vendor_tx = PROBEX_BOOTLOADER_NONE;
     /* A completed reboot ACK still belongs to the main loop. */
     /* Park the pins now. The engine releases the old session in the foreground. */
-    debug_transport_emergency_disable();
     s_protocol_reset_requested = true;
+#ifdef PROBEX_ARM_WORKER
+    if (!arm_worker_abort())
+#endif
+        debug_transport_emergency_disable();
     cdc_uart_bridge_reset();
 }
 
