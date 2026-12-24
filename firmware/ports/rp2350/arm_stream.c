@@ -14,7 +14,13 @@
 enum { batch = 256, mask = 0xffffff, period = 1500 };
 typedef struct {
     uint32_t first;
-    uint32_t records[batch][2];
+    union {
+        uint32_t records[batch][2];
+        struct {
+            uint32_t ticks[batch / 2];
+            uint32_t values[batch];
+        } sparse;
+    };
 } block_t;
 
 /* Reuse all four lane slots for single-word captures. */
@@ -55,6 +61,8 @@ static atomic_bool running, cancel;
 static uint32_t count, dropped, missed;
 static uint8_t ap;
 enum { grid_adaptive = 4, grid_raw = 5 };
+static uint32_t addresses[16];
+static unsigned groups_per_block, retries, max_read;
 static uint8_t encoding;
 static probex_status_t result, abort_reason;
 static const probex_stream_ops_t ops;
@@ -69,6 +77,8 @@ enum { burst = 5, max_grid_body = 1031 + 1030 };
 
 static bool burst_enabled(void)
 {
+    if (encoding == ARM_STREAM_SPARSE_RAW)
+        return interval <= lanes * 900;
     return encoding >= grid_adaptive && interval <= 600;
 }
 
@@ -95,13 +105,17 @@ static void reset(void *ctx)
 }
 
 /* IEEE CRC32 of the uncompressed block for end-to-end decoder checks. */
-static uint32_t block_crc(const block_t *b)
+static uint32_t stream_crc(const uint8_t *bytes, unsigned length)
 {
-    const uint8_t *bytes = (const uint8_t *)b;
     uint32_t crc = UINT32_MAX;
-    for (unsigned i = 0; i < sizeof(*b); ++i)
+    for (unsigned i = 0; i < length; ++i)
         crc = (crc >> 8) ^ crc_table[(crc ^ bytes[i]) & 255];
     return ~crc;
+}
+
+static uint32_t block_crc(const block_t *b)
+{
+    return stream_crc((const uint8_t *)b, sizeof(*b));
 }
 
 static uint32_t change(uint32_t prev, uint32_t next, bool use_xor)
@@ -289,6 +303,20 @@ static unsigned encode_vector(uint8_t *dst, block_t *b)
     return pos;
 }
 
+static unsigned encode_block(uint8_t *dst, block_t *b)
+{
+    if (encoding != ARM_STREAM_SPARSE_RAW)
+        return selection ? encode_vector(dst, b) : encode(dst, b);
+
+    /* Raw little-endian ticks and values, in the requested address order. */
+    probex_store_le32(dst, b->first);
+    memcpy(dst + 4, b->sparse.ticks, groups_per_block * 4);
+    memcpy(dst + 4 + groups_per_block * 4, b->sparse.values, batch * 4);
+    unsigned pos = 4 + (groups_per_block + batch) * 4;
+    probex_store_le32(dst + pos, stream_crc(dst, pos));
+    return pos + 4;
+}
+
 static probex_status_t take(void *ctx, struct probex_vendor_tx_slot *slot, tunnel_reply_t *reply)
 {
     (void)ctx;
@@ -297,13 +325,12 @@ static probex_status_t take(void *ctx, struct probex_vendor_tx_slot *slot, tunne
     const bool done = !atomic_load(&running);
     const unsigned i = atomic_load(&consumed);
     if (i != atomic_load(&published)) {
-        reply->body_length = selection ? encode_vector(reply->body, queue_block(i))
-                                       : encode(reply->body, queue_block(i));
+        reply->body_length = encode_block(reply->body, queue_block(i));
         unsigned used = reply->body_length;
         unsigned n = 1;
         while (burst_enabled() && n < burst && i + n < atomic_load(&published) &&
                used + PROBER_FRAME_HEADER_SIZE + max_grid_body <= sizeof(reply->body)) {
-            unsigned len = encode_vector(reply->body + used + PROBER_FRAME_HEADER_SIZE, queue_block(i + n));
+            unsigned len = encode_block(reply->body + used + PROBER_FRAME_HEADER_SIZE, queue_block(i + n));
             if (!probex_vendor_tx_slot_stream_tail(slot, len))
                 break;
             used += PROBER_FRAME_HEADER_SIZE + len;
@@ -319,7 +346,13 @@ static probex_status_t take(void *ctx, struct probex_vendor_tx_slot *slot, tunne
         probex_store_le32(reply->body + 8, missed);
         reply->body_length = 12;
         if (encoding >= 3) {
-            pico2_wait_stats(reply->body + 12);
+            if (encoding == ARM_STREAM_SPARSE_RAW) {
+                probex_store_le32(reply->body + 12, retries);
+                probex_store_le32(reply->body + 16, lanes);
+                probex_store_le32(reply->body + 20, max_read);
+            } else {
+                pico2_wait_stats(reply->body + 12);
+            }
             probex_store_le32(reply->body + 24, interval);
             reply->body_length = 28;
         }
@@ -350,13 +383,62 @@ bool arm_stream_register(void)
 
 void arm_stream_unregister(void) { probex_stream_unregister(&ops, NULL); }
 
-/* Core 1 copies all parameters before releasing the request slot. */
-probex_status_t arm_stream_begin(const probex_session_t *session, const uint8_t *p, bool vector)
+static probex_status_t sparse_begin(const probex_session_t *session, const uint8_t *p, unsigned length)
 {
+    if (length != 20 && length != 28 && length != 44 && length != 76)
+        return PROBER_STATUS_LENGTH_MISMATCH;
+    lanes = (length - 12) / 4;
+    groups_per_block = batch / lanes;
+    interval = probex_load_le16(p + 14);
+    if (count % groups_per_block || interval < lanes * 400U)
+        return PROBER_STATUS_INVALID_ARGUMENT;
+    if (tunnel_response_limit(session) < 8 + (groups_per_block + batch) * 4)
+        return PROBER_STATUS_OVERFLOW;
+    addresses[0] = probex_load_le32(p + 5);
+    for (unsigned i = 1; i < lanes; ++i) {
+        addresses[i] = probex_load_le32(p + 12 + i * 4);
+        if (addresses[i] & 3U)
+            return PROBER_STATUS_INVALID_ARGUMENT;
+    }
+
+    queue_depth = 64;
+    selection = 0;
+    ap = p[4];
+    jtag = arm_jtag_selected();
+    restore_orun = false;
+    if (jtag && !stream_orun(false)) {
+        if (restore_orun)
+            (void)stream_orun(true);
+        return PROBER_STATUS_UNAVAILABLE;
+    }
+    probex_status_t status = jtag ? arm_jtag_timer_begin(ap, addresses[0], false)
+                                  : arm_dap_sample_begin(30000000, ap, addresses[0]);
+    if (status != PROBER_STATUS_OK) {
+        if (restore_orun)
+            (void)stream_orun(true);
+        return status;
+    }
+    bypass = jtag && arm_jtag_sample_bypass();
+    atomic_store(&running, true);
+    return PROBER_STATUS_OK;
+}
+
+/* Core 1 copies all parameters before releasing the request slot. */
+probex_status_t arm_stream_begin(const probex_session_t *session, const uint8_t *p, unsigned length)
+{
+    if (length < 14)
+        return PROBER_STATUS_LENGTH_MISMATCH;
+    const bool vector = length == 16;
     count = probex_load_le32(p + 9);
     encoding = p[13];
-    if (encoding > (vector ? grid_raw : 2) || !count || count % batch || count > 6000000 || (p[5] & 3) ||
+    if (!count || count > 6000000 || (p[5] & 3) ||
         probex_load_le32(p) != 30000000 || probex_pal_cycles_hz() != 150000000)
+        return PROBER_STATUS_INVALID_ARGUMENT;
+    if (encoding == ARM_STREAM_SPARSE_RAW)
+        return sparse_begin(session, p, length);
+    if (!vector && length != 14)
+        return PROBER_STATUS_LENGTH_MISMATCH;
+    if (encoding > (vector ? grid_raw : 2) || count % batch)
         return PROBER_STATUS_INVALID_ARGUMENT;
     selection = vector ? p[14] : 0;
     period_code = vector ? p[15] : 10;
@@ -403,6 +485,61 @@ probex_status_t arm_stream_begin(const probex_session_t *session, const uint8_t 
     return status;
 }
 
+/* One scope for the entire list. Retire the final TAR and check
+ * sticky status before publishing each 256-word block to core 0. */
+static void run_sparse(void)
+{
+    unsigned deadline = systick_hw->cvr - interval;
+    unsigned out = 0;
+    retries = max_read = 0;
+    uint32_t discard[16];
+    for (unsigned first = 0; first < count; first += groups_per_block) {
+        bool save = out - atomic_load(&consumed) < queue_depth;
+        block_t *b = queue_block(out);
+        if (save)
+            b->first = first;
+        else
+            dropped += groups_per_block;
+        for (unsigned i = 0; i < groups_per_block; ++i) {
+            if (atomic_load(&cancel) || probex_usb_protocol_reset_pending()) {
+                result = PROBER_STATUS_CANCELLED;
+                return;
+            }
+            unsigned now, late;
+            do {
+                now = systick_hw->cvr;
+                late = (deadline - now) & mask;
+            } while (late > mask / 2);
+            unsigned skip = late >= interval ? late / interval : 0;
+            missed += skip;
+            deadline -= (skip + 1) * interval;
+            if (save)
+                b->sparse.ticks[i] = (-now) & mask;
+            uint32_t *data = save ? b->sparse.values + i * lanes : discard;
+            /* The status drain selected DPACC. Re-select APACC once,
+             * then keep it selected across all remaining groups. */
+            if (jtag && !i) {
+                result = arm_jtag_sample_post(NULL);
+                if (result != PROBER_STATUS_OK)
+                    return;
+            }
+            if (!pico2_sparse_read(jtag, bypass, addresses, lanes, data, !i, &retries)) {
+                result = PROBER_STATUS_IO_FAULT;
+                return;
+            }
+            unsigned elapsed = (now - systick_hw->cvr) & mask;
+            if (elapsed > max_read)
+                max_read = elapsed;
+        }
+        uint8_t tail[4];
+        result = arm_dap_sample_flush(tail);
+        if (result != PROBER_STATUS_OK)
+            return;
+        if (save)
+            atomic_store(&published, ++out);
+    }
+}
+
 /* Private, free-running core 1 SysTick. Subtract modulo 24 bits, keeping
  * the original sampling grid across all USB frames and counter wraps. */
 void __attribute__((noinline)) arm_stream_run(void)
@@ -413,8 +550,13 @@ void __attribute__((noinline)) arm_stream_run(void)
     uint32_t deadline = systick_hw->cvr - interval;
     uint8_t scratch[4], *pending = NULL;
     unsigned out = 0;
+    probex_status_t end;
     dropped = missed = 0;
     result = PROBER_STATUS_OK;
+    if (encoding == ARM_STREAM_SPARSE_RAW) {
+        run_sparse();
+        goto cleanup;
+    }
     if (selection)
         pico2_sample_start(jtag, bypass, requests, lanes, interval, count);
     for (unsigned first = 0; first < count; first += batch) {
@@ -472,12 +614,13 @@ finish:
         pico2_sample_stop();
     if (result == PROBER_STATUS_OK)
         result = arm_dap_sample_flush(pending);
-    const probex_status_t end = arm_dap_sample_end(ap, false);
+cleanup:
+    end = arm_dap_sample_end(ap, false);
     if (result == PROBER_STATUS_OK)
         result = end;
     if (restore_orun && !stream_orun(true))
         result = PROBER_STATUS_IO_FAULT;
-    if (result == PROBER_STATUS_OK)
+    if (result == PROBER_STATUS_OK && encoding != ARM_STREAM_SPARSE_RAW)
         atomic_store(&published, out);
     atomic_store(&running, false);
     __dsb();

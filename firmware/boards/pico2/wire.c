@@ -454,6 +454,57 @@ unsigned probex_wire_arm_jtag_mem_batch(bool bypass, unsigned words, const uint8
 
 #include "hardware/structs/systick.h"
 
+/* Only APACC is selected here. With ORUNDETECT disabled a WAIT
+ * rejects the outgoing scan, so retry it without advancing the lane. */
+static inline bool sparse_scan(bool bypass, uint64_t request, uint32_t *previous, unsigned *retries)
+{
+    for (unsigned n = 0; n <= 8; ++n) {
+        uint64_t rx;
+        if (active != ARM_JTAG || !scan_dr(35 + bypass, request, n ? 8 : 2, &rx))
+            return false;
+        if ((rx & 7) == 2) {
+            if (previous)
+                *previous = (uint32_t)(rx >> 3);
+            return true;
+        }
+        if ((rx & 7) != 1 || n == 8)
+            return false;
+        ++*retries;
+    }
+    return false;
+}
+
+bool __not_in_flash_func(pico2_sparse_read)(bool jtag, bool bypass, const uint32_t *addresses,
+                                          unsigned words, uint32_t *data, bool primed, unsigned *retries)
+{
+    /* Non-incrementing CSW. TAR starts and finishes on lane zero.
+     * The caller primes the first JTAG DRW after each status check. */
+    if (jtag) {
+        if (!primed && !sparse_scan(bypass, 7, NULL, retries))
+            return false;
+        for (unsigned i = 0; i < words; ++i) {
+            unsigned next = i + 1 == words ? 0 : i + 1;
+            if (!sparse_scan(bypass, ((uint64_t)addresses[next] << 3) | 2U, &data[i], retries) ||
+                (next && !sparse_scan(bypass, 7, NULL, retries)))
+                return false;
+        }
+        return true;
+    }
+
+    /* An SWD AP write can discard a posted read. Drain RDBUFF before
+     * changing TAR, and retain the next TAR for the following group. */
+    for (unsigned i = 0; i < words; ++i) {
+        uint8_t ack;
+        uint32_t dummy = 0;
+        uint32_t next = addresses[i + 1 == words ? 0 : i + 1];
+        if (!exchange(0x0f, &dummy, &ack) || ack != SWD_ACK_OK ||
+            !exchange(0x0e, &data[i], &ack) || ack != SWD_ACK_OK ||
+            !exchange(0x05, &next, &ack) || ack != SWD_ACK_OK)
+            return false;
+    }
+    return true;
+}
+
 static struct {
     uint32_t tx[4];
     unsigned n, left, next, offset, groups;

@@ -262,3 +262,30 @@ Requests and timing metadata follow encoding 4. The probe skips all value
 predictors and always writes length 1024 followed by 256 little-endian
 u32 values and the block CRC, even for a constant input. Select the rate
 per request. There is no automatic rate fallback.
+
+### Encoding 6 for sparse raw periodic reads
+
+Use ARM 0x10 at 30 MHz. Supply 2, 4, 8 or 16 word-aligned addresses
+on one MEM-AP. The little-endian body contains Hz (u32), AP (u8),
+first address (u32), group count (u32), 6 (u8), period in 150 MHz ticks
+(u16), then all remaining addresses (u32 each). Length is 12 + 4*N.
+Group count must be a positive multiple of G = 256/N, up to 6000000.
+The minimum accepted period of 400*N ticks is a request validation
+bound. Check actual counters on the connected target.
+
+The probe copies the list to core 1 before releasing the command.
+Each group reads the words sequentially in list order, with no sorting,
+merging or deduplication. Use ordinary RAM or registers safe for repeated
+reads. The non-incrementing AP keeps the first address ready between
+groups. JTAG retires each read during the next TAR write. SWD reads
+RDBUFF before writing TAR. Both check sticky status once per 256 words
+before releasing a block. Discard partial streams on terminal error.
+
+Each data body contains the first group index (u32), G uncompressed
+timestamps (u32, low 24 bits of the 150 MHz counter), 256 uncompressed
+words in group order and IEEE CRC32 (u32) over all preceding body bytes.
+Timestamps mark group dispatch, not physical pin edges or atomic snapshots.
+The terminal contains seven u32 fields in order, total groups, discarded
+groups, missed periods, extra JTAG sparse scans after WAIT, N, maximum
+group read ticks excluding the block status check, and requested period.
+Batch boundaries can increase jitter even with no missed periods.
