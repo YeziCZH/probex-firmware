@@ -48,6 +48,9 @@ The HPM53xx reference port ships images for five boards. For another MCU, start 
 | **HPM5300EVK** | All six transports, SPI, GPIO, UART | Fixed 3.3 V, TinyUF2 or XIP |
 | **ProbeX OB** (`HPM5100EVKRevB`) | RISC-V JTAG / cJTAG, UART | Onboard probe, TinyUF2 |
 | **akaLink Lite** | All six transports, nRESET, UART | UART shares TDI/TDO pins, TinyUF2 |
+| [**Raspberry Pi Pico 2 (RP2350)**](firmware/ports/rp2350/README.md) | Experimental Arm SWD / JTAG, RISC-V JTAG / cJTAG, WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, USB Full Speed · BOOTSEL, separate UF2 build |
+
+Build the Pico 2 UF2 separately using the linked guide. The HPM release bundle excludes this image. Arm SWD and JTAG were tested at 30 MHz on an STM32F103ZET6. RISC-V and WCH target validation is pending.
 
 ## Quick start
 

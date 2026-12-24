@@ -48,6 +48,9 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 | **HPM5300EVK** | 六种调试接口、SPI、GPIO、UART | 固定 3.3 V，TinyUF2 或 XIP |
 | **ProbeX OB**（`HPM5100EVKRevB`） | RISC-V JTAG / cJTAG、UART | 板载调试器，TinyUF2 |
 | **akaLink Lite** | 六种调试接口、nRESET、UART | UART 与 TDI/TDO 共用引脚，TinyUF2 |
+| [**Raspberry Pi Pico 2 (RP2350)**](firmware/ports/rp2350/README.md) | 实验支持，Arm SWD / JTAG、RISC-V JTAG / cJTAG、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0，USB 全速 · BOOTSEL，单独构建 UF2 |
+
+Pico 2 请按上方指南单独构建。HPM 发布包不含此镜像。30 MHz SWD 和 JTAG 已在 STM32F103ZET6 上实测，RISC-V 和 WCH 目标板验证仍待完成。
 
 ## 快速开始
 
