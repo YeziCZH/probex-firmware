@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [Wire protocol](firmware/docs/ProbeX-Protocol.md) · [Porting guide](firmware/ports/template/README.md) · [Downloads](https://github.com/probex-embedded/probex-firmware/releases/latest) · [BSD-3-Clause](LICENSE)
 
-**One high-speed USB debug probe for Arm, RISC-V, WCH, FPGAs and peripheral fixtures.**
+**One USB debug probe for Arm, RISC-V, WCH, FPGAs and peripheral fixtures.**
 
 ProbeX is an open USB debug protocol with a portable C11 firmware core. Host developers can reuse one communication layer across probes. Hardware developers can bring the core to their own MCU.
 
@@ -32,6 +32,8 @@ These measurements use reference hardware and report USB payload throughput. Res
 |---|---|---|---|
 | **Raw Bitstream Scan** | 30 MHz | **3.48 MB/s** (4-wire JTAG) · **1.06 MB/s** (2-wire cJTAG) | High-speed FPGA bitstream loading and raw TAP scanning |
 | **Arm SRAM & SEGGER RTT** | 30 MHz | SWD **2.32 / 2.31 MB/s** · JTAG **2.00 / 1.99 MB/s** | SWD SEGGER RTT reaches **2.01 / 1.96 MB/s** (Up/Down) |
+| **Pico 2 · USB FS · SRAM read / write** | 30 MHz | SWD **1.069 / 0.881 MB/s** · JTAG **1.069 / 0.880 MB/s** | STM32F103ZET6, two queued 4 KiB requests, including USB |
+| **Pico 2 · USB FS · Mixed-region sampling** | 30 MHz | SWD **38.03 ksets/s** · JTAG **44.63 ksets/s** | Four consecutive words plus one separate word, 20 B uncompressed. No lost sets or skipped periods in 5 s |
 | **RISC-V Memory & SEGGER RTT** | 30 MHz | 4-wire JTAG **1.85 / 1.82 MB/s** · cJTAG **627 / 628 kB/s** | 4-wire JTAG SEGGER RTT reaches **1.47 / 1.49 MB/s** (Up/Down) |
 | **WCH QingKe Debug** | 24 MHz / 10 MHz | RVSWD **700.6 kB/s** (CH32X315) · SDI **76.6 kB/s** | Supports live in-session SDI → RVSWD switch |
 | **16-register snapshots** | 30 MHz | Arm SWD **518 µs** · Arm JTAG **517 µs** · RISC-V JTAG **584–632 µs** | Arm results are median times for one batch of Cortex-M R0–R15 reads on akaLink Lite |
@@ -48,11 +50,11 @@ The HPM53xx reference port ships images for five boards. For another MCU, start 
 | **HPM5300EVK** | All six transports, SPI, GPIO, UART | Fixed 3.3 V, TinyUF2 or XIP |
 | **ProbeX OB** (`HPM5100EVKRevB`) | RISC-V JTAG / cJTAG, UART | Onboard probe, TinyUF2 |
 | **akaLink Lite** | All six transports, nRESET, UART | UART shares TDI/TDO pins, TinyUF2 |
-| [**Raspberry Pi Pico 2 (RP2350)**](firmware/ports/rp2350/README.md) | Experimental Arm SWD / JTAG, RISC-V JTAG / cJTAG, WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, USB Full Speed · BOOTSEL, separate UF2 build |
+| [**Raspberry Pi Pico 2 (RP2350)**](firmware/ports/rp2350/README.md) | Experimental Arm SWD / JTAG, RISC-V JTAG / cJTAG, WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, USB Full Speed · BOOTSEL, standalone UF2 |
 
-Build the Pico 2 UF2 separately using the linked guide. The HPM release bundle excludes this image. Arm SWD and JTAG were tested at 30 MHz on an STM32F103ZET6. RISC-V and WCH target validation is pending.
+Pico 2 is the first ProbeX **USB Full Speed (12 Mbit/s)** probe. Download the standalone `ProbeX-Pico2-RP2350.uf2` and matching `.sha256` from [GitHub Releases](https://github.com/probex-embedded/probex-firmware/releases). Verify the checksum, hold BOOTSEL while connecting USB and copy the UF2 to the RP2350 drive. The HPM ZIP is for HPM boards only. RISC-V and WCH target validation is pending.
 
-## Quick start
+## HPM quick start
 
 1. Check your model, voltage levels and bootloader in the [board and wiring guide](firmware/README.md).
 2. Download the image bundle from the [latest release](https://github.com/probex-embedded/probex-firmware/releases/latest) and verify its checksum.

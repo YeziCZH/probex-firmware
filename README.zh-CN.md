@@ -2,7 +2,7 @@
 
 [English](README.md) · [通信协议](firmware/docs/ProbeX-Protocol.zh-CN.md) · [移植指南](firmware/ports/template/README.md) · [固件下载](https://github.com/probex-embedded/probex-firmware/releases/latest) · [BSD-3-Clause](LICENSE)
 
-**一把高速 USB 调试器，连接 Arm、RISC-V、WCH、FPGA 和外设测试夹具。**
+**一把 USB 调试器，连接 Arm、RISC-V、WCH、FPGA 和外设测试夹具。**
 
 ProbeX 是一套开放的 USB 调试协议，配有可移植的 C11 固件内核。上位机开发者可以用同一套通信逻辑接入不同探针，硬件开发者可以把内核移植到自己的 MCU。
 
@@ -32,6 +32,8 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 |---|---|---|---|
 | **原始位流扫描（Raw Bitstream Scan）** | 30 MHz | **3.48 MB/s**（4 线 JTAG）· **1.06 MB/s**（2 线 cJTAG） | 适合 FPGA 比特流下载与高速链路扫描 |
 | **Arm SRAM 读写与 RTT** | 30 MHz | SWD **2.32 / 2.31 MB/s** · JTAG **2.00 / 1.99 MB/s** | SWD SEGGER RTT 达 **2.01 / 1.96 MB/s**（上/下行） |
+| **Pico 2 · USB FS · SRAM 读 / 写** | 30 MHz | SWD **1.069 / 0.881 MB/s** · JTAG **1.069 / 0.880 MB/s** | STM32F103ZET6，4 KiB，双请求队列，含 USB 往返 |
+| **Pico 2 · USB FS · 混合区域采样** | 30 MHz | SWD **38.03 千组/秒** · JTAG **44.63 千组/秒** | 每组 4 个连续字和 1 个独立字，20 B，无压缩，5 秒内零丢组、零漏周期 |
 | **RISC-V 内存与 RTT** | 30 MHz | 4 线 JTAG **1.85 / 1.82 MB/s** · cJTAG **627 / 628 kB/s** | 4 线 JTAG SEGGER RTT 达 **1.47 / 1.49 MB/s**（上/下行） |
 | **WCH QingKe 调试** | 24 MHz / 10 MHz | RVSWD **700.6 kB/s**（CH32X315）· SDI **76.6 kB/s** | 支持同会话 SDI → RVSWD 切换 |
 | **16 寄存器批量快照** | 30 MHz | Arm SWD **518 µs** · Arm JTAG **517 µs** · RISC-V JTAG **584–632 µs** | Arm 数据为 akaLink Lite 单批读取 Cortex-M R0–R15 的中位耗时 |
@@ -48,11 +50,11 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 | **HPM5300EVK** | 六种调试接口、SPI、GPIO、UART | 固定 3.3 V，TinyUF2 或 XIP |
 | **ProbeX OB**（`HPM5100EVKRevB`） | RISC-V JTAG / cJTAG、UART | 板载调试器，TinyUF2 |
 | **akaLink Lite** | 六种调试接口、nRESET、UART | UART 与 TDI/TDO 共用引脚，TinyUF2 |
-| [**Raspberry Pi Pico 2 (RP2350)**](firmware/ports/rp2350/README.md) | 实验支持，Arm SWD / JTAG、RISC-V JTAG / cJTAG、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0，USB 全速 · BOOTSEL，单独构建 UF2 |
+| [**Raspberry Pi Pico 2 (RP2350)**](firmware/ports/rp2350/README.md) | 实验支持，Arm SWD / JTAG、RISC-V JTAG / cJTAG、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0，USB 全速 · BOOTSEL，独立 UF2 |
 
-Pico 2 请按上方指南单独构建。HPM 发布包不含此镜像。30 MHz SWD 和 JTAG 已在 STM32F103ZET6 上实测，RISC-V 和 WCH 目标板验证仍待完成。
+Pico 2 是 ProbeX 首款 **USB Full Speed（12 Mbit/s）** 探针。请从 [GitHub Releases](https://github.com/probex-embedded/probex-firmware/releases) 下载独立的 `ProbeX-Pico2-RP2350.uf2` 和同名 `.sha256`，校验后按住 BOOTSEL 接入 USB，将 UF2 复制到 RP2350 启动盘。HPM 压缩包仅适用于 HPM 板卡。 RISC-V 和 WCH 目标板验证仍待完成。
 
-## 快速开始
+## HPM 快速开始
 
 1. 对照[板型与接线说明](firmware/README.zh-CN.md)确认硬件型号、电平和引导程序。
 2. 从[最新发行版](https://github.com/probex-embedded/probex-firmware/releases/latest)下载镜像包，核对校验和。

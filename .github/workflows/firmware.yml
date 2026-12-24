@@ -108,9 +108,81 @@ jobs:
           compression-level: 0
           retention-days: 30
 
+  pico2:
+    name: Build Pico 2 UF2
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Check out Pico SDK 2.2.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: raspberrypi/pico-sdk
+          ref: a1438dff1d38bd9c65dbd693f0e5db4b9ae91779
+          path: .pico-sdk
+          persist-credentials: false
+
+      - name: Check out CherryUSB
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: cherry-embedded/CherryUSB
+          ref: b6076abe8b1ebd38416ceed27b30d9533f870970
+          path: .cherryusb
+          persist-credentials: false
+
+      - name: Check out picotool 2.2.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: raspberrypi/picotool
+          ref: a7eb3988f0645239185fadb4e25d8279478c2dbb
+          path: .picotool
+          persist-credentials: false
+
+      - name: Install Arm toolchain and build host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib ninja-build
+          cmake -S .picotool -B build/tools -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPICO_SDK_PATH="$PWD/.pico-sdk" -DPICOTOOL_NO_LIBUSB=1 -DPICOTOOL_NO_PICO=1 \
+            -DCMAKE_INSTALL_PREFIX="$PWD/build/host"
+          cmake --build build/tools --target install -j 3
+
+      - name: Build and check RP2350 image
+        run: |
+          args=()
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            args+=("-DPROBEX_VERSION=${GITHUB_REF_NAME#v}")
+          fi
+          cmake -S firmware -B build/pico2 -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DPROBEX_PORT=rp2350 -DPICO_SDK_PATH="$PWD/.pico-sdk" \
+            -DPROBEX_CHERRYUSB_DIR="$PWD/.cherryusb" -Dpicotool_DIR="$PWD/build/host/lib/cmake/picotool" "${args[@]}"
+          cmake --build build/pico2 -j 3
+          python3 firmware/tests/pico2_pio_sampling_test.py build/pico2/pioasm-install/pioasm/pioasm
+          mkdir -p dist
+          cp build/pico2/probex.uf2 dist/ProbeX-Pico2-RP2350.uf2
+          cd dist
+          ../build/host/bin/picotool info ProbeX-Pico2-RP2350.uf2 | tee ../build/image-info
+          grep -F "family ID 'rp2350-arm-s'" ../build/image-info
+          sha256sum ProbeX-Pico2-RP2350.uf2 | tee ProbeX-Pico2-RP2350.uf2.sha256 >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload standalone UF2 and SHA-256
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ProbeX-Pico2-RP2350
+          path: dist/ProbeX-Pico2-RP2350.uf2*
+          if-no-files-found: error
+          retention-days: 30
+
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, pico2]
     if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.created == true
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -131,8 +203,10 @@ jobs:
             exit 0
           fi
           gh run download "$GITHUB_RUN_ID" --name "$BUNDLE" --dir bundle
+          gh run download "$GITHUB_RUN_ID" --name ProbeX-Pico2-RP2350 --dir bundle
           cd bundle
+          sha256sum ProbeX-Pico2-RP2350.uf2 | diff - ProbeX-Pico2-RP2350.uf2.sha256
           sha256sum "$BUNDLE.zip" | diff - "$BUNDLE.zip.sha256"
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
             --notes-file release-notes.md --title "ProbeX Firmware $GITHUB_REF_NAME" \
-            "$BUNDLE.zip" "$BUNDLE.zip.sha256"
+            "$BUNDLE.zip" "$BUNDLE.zip.sha256" ProbeX-Pico2-RP2350.uf2 ProbeX-Pico2-RP2350.uf2.sha256

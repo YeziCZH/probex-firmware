@@ -90,9 +90,11 @@ For USB timing diagnostics, build with `-DPROBEX_USB_STOP_TRACE=ON` (off by defa
 | **HPM5300EVK** | All 6 | Fixed 3.3 V EVK rail, UART3 CDC, **SPI `0x11`** (inst 0), **GPIO `0x12`**. | `.uf2` (TinyUF2) / `flash_xip` |
 | **ProbeX OB** (`HPM5100EVKRevB`) | RISC-V JTAG & cJTAG (OScan1) | Onboard RISC-V debugger with UART2 CDC (Arm & WCH disabled). | `.uf2` (TinyUF2) |
 | **akaLink Lite** | Arm SWD/JTAG, RISC-V 4-wire JTAG & cJTAG (OScan1), raw JTAG/cJTAG, WCH SDI &amp; RVSWD | Target 20-pin `J103` via SN74LVC1T45 level translators: fixed 3.3 V A-side and target `VTref` B-side, `VTref` ADC sense (`PB10`, 5.1k/5.1k divider, `1.7–5.0 V`) with loss detection, `nSRST` via `PA26`/Q104, status LEDs (`PB11`/`PB12`), UART2 CDC (`PA08`/`PA09`) shared with TDI/TDO. No programmable target supply. | .uf2 (TinyUF2) / `flash_xip` |
-| [**Raspberry Pi Pico 2 (RP2350)**](ports/rp2350/README.md) | Experimental Arm SWD / JTAG, RISC-V JTAG / cJTAG, WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, USB Full Speed | BOOTSEL, separate UF2 build |
+| [**Raspberry Pi Pico 2 (RP2350)**](ports/rp2350/README.md) | Experimental Arm SWD / JTAG, RISC-V JTAG / cJTAG, WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, USB Full Speed | BOOTSEL, standalone UF2 |
 
-Build the Pico 2 UF2 separately using the linked guide. The HPM release bundle excludes this image. Arm SWD and JTAG were tested at 30 MHz on an STM32F103ZET6. RISC-V and WCH target validation is pending.
+Pico 2 is the first ProbeX **USB Full Speed (12 Mbit/s)** probe. Download the standalone `ProbeX-Pico2-RP2350.uf2` and matching `.sha256` from [GitHub Releases](https://github.com/probex-embedded/probex-firmware/releases). Verify the checksum, hold BOOTSEL while connecting USB and copy the UF2 to the RP2350 drive. The HPM ZIP is for HPM boards only. RISC-V and WCH target validation is pending.
+
+At 30 MHz on STM32F103ZET6 with two queued 4 KiB requests, SRAM reads/writes including USB reached **1.069 / 0.881 MB/s** over SWD and **1.069 / 0.880 MB/s** over JTAG.
 
 HPM53xx release builds use FGPIO scans. [The release packager](scripts/package_release.sh) checks the backend recorded by CMake and includes it in the release manifest.
 

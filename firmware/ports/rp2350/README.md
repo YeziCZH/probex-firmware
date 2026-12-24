@@ -1,6 +1,6 @@
 # ProbeX on Raspberry Pi Pico 2（RP2350）
 
-实验移植，使用 Pico 2 的两个 Cortex-M33 核心、150 MHz 系统时钟和 USB Full Speed。构建目标是非无线版 Pico 2。已在一块 4 MiB Flash 的 RP2350 板上连接 STM32F103ZET6 验证 SWD 和 JTAG。独立构建，不包含在 HPM 发布包中。
+实验移植，使用 Pico 2 的两个 Cortex-M33 核心、150 MHz 系统时钟和 USB Full Speed。构建目标是非无线版 Pico 2。已在一块 4 MiB Flash 的 RP2350 板上连接 STM32F103ZET6 验证 SWD 和 JTAG。这是 ProbeX 首款 USB Full Speed（12 Mbit/s）探针。独立发布，使用片内 BOOTSEL。
 
 固件保存在 Flash，启动时通过 Pico SDK 的 `copy_to_ram` 布局将 USB、协议分发、DAP 等代码复制到 SRAM。主栈预留 16 KiB。启用 Cortex-M 原生调试和最多 32 项的只读寄存器窗口。SWD 和 JTAG 对同一 AP 的多项 32 位 MEM-AP 批处理共用 CSW 配置，逐项检查状态。SWD 只在同一批内复用相同地址的 TAR，每项都重新访问 DRW 并检查状态。带错误恢复标志的操作仍走通用路径。
 
@@ -10,13 +10,25 @@ Vendor IN（EP1）和 OUT（EP2）各使用两个 64 字节的 USB DPRAM 硬件�
 
 ## STM32F103ZET6 实测
 
-固件 `3c4825a`，30 MHz，原版 nusb 0.2.9，两个在途请求。目标停核，交替读写两段 SRAM，包含 USB 往返。每档预热 20 次，64 B 和 1 KiB 各统计 500 次，4 KiB 统计 300 次。单位为十进制 MB/s。
+固件 `3c4825a`，30 MHz，两个在途请求。目标停核，交替读写两段 SRAM，包含 USB 往返。每档预热 20 次，64 B 和 1 KiB 各统计 500 次，4 KiB 统计 300 次。单位为十进制 MB/s。
 
 | 每次请求 | SWD 读 | SWD 写 | JTAG 读 | JTAG 写 |
 |---|---:|---:|---:|---:|
 | 64 B | 0.459 | 0.439 | 0.455 | 0.404 |
 | 1 KiB | 1.022 | 0.835 | 1.023 | 0.830 |
 | 4 KiB | 1.069 | 0.881 | 1.069 | 0.880 |
+
+单请求 64 B 读 / 写 P99 分别为 SWD 303 / 318 µs、JTAG 298 / 309 µs。上述吞吐使用双请求，延迟单独测量。
+
+同一固件和主机通过 encoding 7 读取 STM32 持续更新的五个 32 位变量，每组含原始时间戳和 20 B 数据，每批 51 组。下表为每档 5 秒测试的 USB 端到端速率，均通过顺序、地址标记及 CRC 校验，丢组和漏周期计数均为零。
+
+| 布局 | SWD（千组/秒） | JTAG（千组/秒） |
+|---|---:|---:|
+| 5 个连续字 | 44.63 | 44.63 |
+| 4 个连续字 + 1 个独立字 | 38.03 | 44.63 |
+| 5 个独立字，间距 64 B | 23.58 | 39.95 |
+
+4+1 档的跨批间隔绝对误差 P99 为 SWD 7.23 µs、JTAG 7.88 µs。降至 28.84 和 32.60 千组/秒后，两者均为 0.04 µs。短测结果不保证长期无丢样。
 
 数据仅代表这组硬件和主机。RISC-V JTAG、cJTAG、WCH SDI 与 RVSWD 尚未在相应目标上完成端到端验证。下文的 RISC-V SBA 指标是请求数分析。
 
@@ -51,6 +63,10 @@ WCH 两种传输共用 PIO2 SM0，GP2 和 GP5 保持高阻。连接目标前先�
 - 双线 RVSWD 使用 GP3 和 GP4。沿用公共层的 52 位短帧，另发停止时钟。支持普通及窄回复、奇偶校验、应答检查和 SDI 切换后的连接。时钟为 1 至 6、8、9、10、12、15、18、20、25、30 MHz，换向和状态阶段有额外等待。两种传输均支持 100 至 900 kHz 的 100 kHz 整数档以及 125、250、750 kHz。SDI 另支持 1 至 10 MHz 的整数档。
 
 CDC 默认 115200 8N1，打开 DTR 接收目标日志。UART 使用前台轮询，长时间扫描可能丢字节，无硬件流控。暂未启用 SPI 和 GPIO 隧道。
+
+## 下载与更新
+
+从 [GitHub Releases](https://github.com/probex-embedded/probex-firmware/releases) 下载 `ProbeX-Pico2-RP2350.uf2` 和 `ProbeX-Pico2-RP2350.uf2.sha256`，在下载目录执行 `sha256sum -c ProbeX-Pico2-RP2350.uf2.sha256`。验证通过后按下文首次验证步骤复制这个 UF2。无需安装 TinyUF2。自行构建时使用下方命令。
 
 ## 构建
 
