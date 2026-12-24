@@ -351,7 +351,7 @@ gcc -std=c11 -Wall -Wextra -Werror -DPROBEX_ENABLE_ARM=0 -DPROBEX_ENABLE_RISCV=0
     "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -I "${FW_DIR}/boards/common" -I "${WORK}" \
     tests/gpio_lease_test.c -o "${WORK}/gpio_lease_test"
 "${WORK}/gpio_lease_test"
-for slots in 2 3 4; do
+for slots in 2 3 4 130; do
     gcc -std=c11 -Wall -Wextra -Werror -DPROBER_USB_RX_QUEUE_BUFFER_COUNT=${slots} \
         "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
         src/usb/probex_usb_rx_queue.c tests/probex_usb_rx_queue_test.c -o "${WORK}/probex_usb_rx_queue_test"
@@ -390,7 +390,7 @@ if [[ -d "${CHERRYUSB_DIR}" ]]; then
         "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -I "${WORK}" "${USB_INCS[@]}" \
         tests/arm_native_budget_test.c -o "${WORK}/arm_native_budget_test"
     "${WORK}/arm_native_budget_test"
-    gcc -std=c11 -Wall -Wextra -Werror -DPROBEX_ENABLE_ARM_STRICT_DUMP=1 -DPROBEX_ENABLE_ARM=1 \
+    gcc -std=c11 -DPROBEX_ARM_WORKER=1 -Wall -Wextra -Werror -DPROBEX_ENABLE_ARM_STRICT_DUMP=1 -DPROBEX_ENABLE_ARM=1 \
         -DPROBEX_USB_PORT_CONFIG_HEADER=\"probex_usb_port_config.h\" \
         "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -I "${WORK}" "${USB_INCS[@]}" \
         src/core/probex_memory.c src/usb/probex_vendor_tx_slots.c tests/probex_vendor_tx_slots_test.c -o "${WORK}/probex_vendor_tx_slots_test"
@@ -452,11 +452,11 @@ gcc -std=c11 -Wall -Wextra -Werror "${CORE_INCS[@]}" -I "${FW_DIR}/ports/templat
     -I "${FW_DIR}/boards/common" boards/common/swd_wire.c tests/swd_wire_sequence_test.c -o "${WORK}/swd_wire_sequence_test"
 "${WORK}/swd_wire_sequence_test"
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
-    "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_dfp_batch_test.c src/target/arm_dap.c \
+    -DPROBEX_ARM_MEM_PIPELINE=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_dfp_batch_test.c src/target/arm_dap.c \
     src/jtag/jtag_tap.c -o "${WORK}/arm_dfp_batch_test"
 "${WORK}/arm_dfp_batch_test"
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
-    "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_jtag_batch_state_test.c src/target/arm_jtag.c \
+    -DPROBEX_ARM_MEM_PIPELINE=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_jtag_batch_state_test.c src/target/arm_jtag.c \
     src/jtag/jtag_tap.c -o "${WORK}/arm_jtag_batch_state_test"
 "${WORK}/arm_jtag_batch_state_test"
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
@@ -471,6 +471,10 @@ gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-
     "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -DPROBEX_DM_CAPTURE_PIPELINE=1 \
     tests/riscv_dm_capture_test.c src/target/riscv/riscv_debug.c -o "${WORK}/riscv_dm_capture_test"
 "${WORK}/riscv_dm_capture_test"
+gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -DPROBEX_SBA_REGION_INCREMENT=1 \
+    tests/riscv_region_increment_test.c src/target/riscv/riscv_debug.c -o "${WORK}/riscv_region_increment_test"
+"${WORK}/riscv_region_increment_test"
 gcc -std=c11 -Wall -Wextra -Werror "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
     tests/riscv_wch_sram_test.c -o "${WORK}/riscv_wch_sram_test"
 "${WORK}/riscv_wch_sram_test"
@@ -478,6 +482,8 @@ gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-
     "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -DPROBEX_ENABLE_WCH=1 -DPROBEX_WCH_RVSWD_BURST=1 \
     tests/riscv_rvswd_burst_test.c src/target/riscv/riscv_dtm_batch.c -o "${WORK}/riscv_rvswd_burst_test"
 "${WORK}/riscv_rvswd_burst_test"
+gcc -std=c11 -Wall -Wextra -Werror tests/pico2_rvswd_pack_test.c -o "${WORK}/pico2_rvswd_pack_test"
+"${WORK}/pico2_rvswd_pack_test"
 gcc -std=c11 -Wall -Wextra -Werror "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
     -I "${FW_DIR}/boards/common" tests/spi_instance_test.c src/protocol/tunnel_spi.c -o "${WORK}/spi_instance_test"
 "${WORK}/spi_instance_test"

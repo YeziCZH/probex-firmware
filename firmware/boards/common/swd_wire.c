@@ -19,19 +19,27 @@ bool swd_wire_packet(unsigned period, uint8_t request, uint32_t *data, uint8_t *
         return false;
     }
     *ack = (response >> 1U) & 7U;
-    if (*ack != SWD_ACK_OK && *ack != SWD_ACK_WAIT && *ack != SWD_ACK_FAULT) {
+    return swd_wire_finish(period, request, data, *ack, idle);
+}
+
+PROBER_DEBUG_RAMFUNC
+bool swd_wire_finish(unsigned period, uint8_t request, uint32_t *data, uint8_t ack, unsigned idle)
+{
+    const bool read = (request & SWD_REQ_READ) != 0U;
+    uint32_t response;
+    if (ack != SWD_ACK_OK && ack != SWD_ACK_WAIT && ack != SWD_ACK_FAULT) {
         /* Recover without driving an unrecognized response. */
         return swd_wire_phase(period, read ? 34U : 33U, false, 0, NULL, NULL);
     }
 
-    const bool data_phase = *ack == SWD_ACK_OK || (request & SWD_REQ_ORUN);
+    const bool data_phase = ack == SWD_ACK_OK || (request & SWD_REQ_ORUN);
     if (read) {
         if (data_phase) {
             uint32_t prefix;
             if (!swd_wire_phase(period, 34U, false, 0, &response, &prefix)) {
                 return false;
             }
-            if (*ack == SWD_ACK_OK) {
+            if (ack == SWD_ACK_OK) {
                 const uint32_t word = (response << 2U) | prefix;
                 if (((response >> 30U) & 1U) != (uint32_t)__builtin_parity(word)) {
                     (void)swd_wire_phase(period, 8U, true, 0, NULL, NULL);
@@ -45,7 +53,7 @@ bool swd_wire_packet(unsigned period, uint8_t request, uint32_t *data, uint8_t *
     } else if (data_phase) {
         return swd_wire_phase(period, 33U + idle, true, *data, NULL, NULL);
     }
-    const unsigned trailing = *ack == SWD_ACK_OK ? idle : 8U;
+    const unsigned trailing = ack == SWD_ACK_OK ? idle : 8U;
     return trailing == 0U || swd_wire_phase(period, trailing, true, 0, NULL, NULL);
 }
 

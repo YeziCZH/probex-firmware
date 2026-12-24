@@ -25,13 +25,17 @@
 #define PROBER_USB_CDC_OUT_EP    0x04U
 #define PROBER_USB_CDC_INT_EP    0x85U
 
-/* One OUT transfer must be able to contain any maximum-size tunnel frame. */
 #define PROBER_USB_BULK_PACKET_SIZE_HS            512U
 #ifndef PROBER_USB_CDC_IN_BATCH_BYTES
 #define PROBER_USB_CDC_IN_BATCH_BYTES PROBER_USB_BULK_PACKET_SIZE_HS
 #endif
 #define PROBER_USB_HS_BULK_PACKETS_PER_MICROFRAME 13U
-#define PROBER_USB_VENDOR_OUT_BUFFER_SIZE         ((PROBER_MAX_FRAME_SIZE + 7U) & ~7U)
+/* Packet-oriented controllers deliver one packet per callback. */
+#ifdef PROBEX_USB_OUT_PACKET_BYTES
+#define PROBER_USB_VENDOR_OUT_BUFFER_SIZE PROBEX_USB_OUT_PACKET_BYTES
+#else
+#define PROBER_USB_VENDOR_OUT_BUFFER_SIZE ((PROBER_MAX_FRAME_SIZE + 7U) & ~7U)
+#endif
 
 struct probex_vendor_tx_slot;
 typedef struct probex_vendor_tx_slot probex_vendor_tx_slot_t;
@@ -58,6 +62,8 @@ typedef struct {
 void probex_usb_init(uint8_t busid, uintptr_t reg_base);
 /** Notify the service after endpoint DMA drains and CherryUSB receives the bus reset. */
 void probex_usb_on_hw_bus_reset(void);
+/** Notify the service after hardware has discarded an active vendor IN transfer. */
+void probex_usb_vendor_in_aborted(void);
 /** Check an EP0 setup packet before dispatch. SET_CONFIGURATION can require
  * draining non-control DMA, indicated by @p need_quiesce.
  * @param[in] busid CherryUSB bus ID for the control endpoint.
@@ -139,6 +145,9 @@ void probex_usb_vendor_rx_flush(void);
  * @return true when the vendor endpoint can accept a slot.
  */
 bool probex_usb_vendor_tx_ready(void);
+#ifdef PROBEX_ARM_WORKER
+bool probex_usb_can_chain(const struct probex_vendor_tx_slot *slot);
+#endif
 /** Submit a TX slot. Ownership transfers to USB only on success.
  * @param[in] slot Filled vendor TX slot.
  * @param[in] reboot_after_tx Optional bootloader destination to publish after transfer completion.

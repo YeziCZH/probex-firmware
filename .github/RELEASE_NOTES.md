@@ -1,5 +1,20 @@
 ## 固件选择与升级 · Firmware guide
 
+### Raspberry Pi Pico 2 (RP2350) · USB Full Speed
+
+下载 **`ProbeX-Pico2-RP2350.uf2`** 和 **`ProbeX-Pico2-RP2350.uf2.sha256`**。按住 BOOTSEL 接入 USB，松开按键后把 UF2 拖到启动盘。调试 3.3 V 的 STM32 时，GP3 接 SWDIO，GP4 接 SWCLK，两块板共地。
+
+Download the two files above and run `sha256sum -c ProbeX-Pico2-RP2350.uf2.sha256`. Hold BOOTSEL while connecting USB, release it and drag the UF2 onto the drive. For a 3.3 V STM32 board, connect GP3 to SWDIO, GP4 to SWCLK and GND to GND.
+
+| STM32F103ZET6 · 30 MHz · 4 KiB | SRAM 读 / Read | SRAM 写 / Write |
+|---|---:|---:|
+| SWD | 1.069 MB/s | 0.881 MB/s |
+| JTAG | 1.069 MB/s | 0.880 MB/s |
+
+[完整接线与采样性能 / Pinout and sampling results](@SOURCE@/firmware/ports/rp2350/README.md)
+
+### HPM53xx
+
 下载 **`@BUNDLE@.zip`** 和同名 `.sha256` 校验文件。核对 SHA-256 后解压 ZIP。日常升级通常只需下表中的一个 UF2 文件。请按探针本身的型号选文件，HSLink Pro 和 akaLink Lite 都可能显示为 **ProbeX Lite**。
 
 Download the image ZIP and its matching SHA-256 file from **Assets**. Verify the ZIP before extracting it. Choose by **probe model**, not the target MCU or USB product name. HSLink Pro and akaLink Lite share the ProbeX Lite name.

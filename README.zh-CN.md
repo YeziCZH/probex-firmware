@@ -2,7 +2,7 @@
 
 [English](README.md) · [通信协议](firmware/docs/ProbeX-Protocol.zh-CN.md) · [移植指南](firmware/ports/template/README.md) · [固件下载](https://github.com/probex-embedded/probex-firmware/releases/latest) · [BSD-3-Clause](LICENSE)
 
-**一把高速 USB 调试器，连接 Arm、RISC-V、WCH、FPGA 和外设测试夹具。**
+**一把 USB 调试器，连接 Arm、RISC-V、WCH、FPGA 和外设测试夹具。**
 
 ProbeX 是一套开放的 USB 调试协议，配有可移植的 C11 固件内核。上位机开发者可以用同一套通信逻辑接入不同探针，硬件开发者可以把内核移植到自己的 MCU。
 
@@ -32,14 +32,14 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 |---|---|---|---|
 | **原始位流扫描（Raw Bitstream Scan）** | 30 MHz | **3.48 MB/s**（4 线 JTAG）· **1.06 MB/s**（2 线 cJTAG） | 适合 FPGA 比特流下载与高速链路扫描 |
 | **Arm SRAM 读写与 RTT** | 30 MHz | SWD **2.32 / 2.31 MB/s** · JTAG **2.00 / 1.99 MB/s** | SWD SEGGER RTT 达 **2.01 / 1.96 MB/s**（上/下行） |
+| **Pico 2 · USB FS · SRAM 读 / 写** | 30 MHz | SWD **1.069 / 0.881 MB/s** · JTAG **1.069 / 0.880 MB/s** | STM32F103ZET6，4 KiB，双请求队列，含 USB 往返 |
+| **Pico 2 · USB FS · 定时采样** | 30 MHz | SWD **200 kSa/s** · JTAG **250 kSa/s** | 单个 32 位变量，每档近 600 万点，零丢样 |
 | **RISC-V 内存与 RTT** | 30 MHz | 4 线 JTAG **1.85 / 1.82 MB/s** · cJTAG **627 / 628 kB/s** | 4 线 JTAG SEGGER RTT 达 **1.47 / 1.49 MB/s**（上/下行） |
 | **WCH QingKe 调试** | 24 MHz / 10 MHz | RVSWD **700.6 kB/s**（CH32X315）· SDI **76.6 kB/s** | 支持同会话 SDI → RVSWD 切换 |
 | **16 寄存器批量快照** | 30 MHz | Arm SWD **518 µs** · Arm JTAG **517 µs** · RISC-V JTAG **584–632 µs** | Arm 数据为 akaLink Lite 单批读取 Cortex-M R0–R15 的中位耗时 |
 | **不停机自由采样** | 30 MHz | SWD **381,100 点/秒** · RISC-V JTAG **202,847 点/秒** | 单点 4 B。RISC-V 四段非连续内存合计 16 B 时为 **49,536 组/秒** |
 
 ## 支持硬件
-
-当前 HPM53xx 参考移植提供以下五款板卡的固件。其他 MCU 可从[移植模板](firmware/ports/template/README.md)开始接入。
 
 | 板卡 | 调试与外设 | 接线与升级 |
 |---|---|---|
@@ -48,8 +48,17 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 | **HPM5300EVK** | 六种调试接口、SPI、GPIO、UART | 固定 3.3 V，TinyUF2 或 XIP |
 | **ProbeX OB**（`HPM5100EVKRevB`） | RISC-V JTAG / cJTAG、UART | 板载调试器，TinyUF2 |
 | **akaLink Lite** | 六种调试接口、nRESET、UART | UART 与 TDI/TDO 共用引脚，TinyUF2 |
+| [**Raspberry Pi Pico 2 (RP2350)**](firmware/ports/rp2350/README.md) | Arm SWD / JTAG、RISC-V JTAG / cJTAG、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0，USB 全速 · BOOTSEL，独立 UF2 |
 
-## 快速开始
+## 用 Pico 2 做调试器
+
+Pico 2 是 ProbeX 首款 **USB 全速（12 Mbit/s）** 探针。调试一块 3.3 V 的 STM32，只需三根线。
+
+1. 从[发布页](https://github.com/probex-embedded/probex-firmware/releases)下载 `ProbeX-Pico2-RP2350.uf2` 和同名的 `.sha256` 校验文件。
+2. 按住 BOOTSEL 接入 USB，松开按键，把 UF2 拖到新出现的启动盘。重启后，电脑会识别出 **ProbeX Pico 2**。
+3. 给目标板单独供电，接好共地线，GP3 接 SWDIO，GP4 接 SWCLK。[查看 JTAG、WCH 和串口接线](firmware/ports/rp2350/README.md#接线)。
+
+## HPM 快速开始
 
 1. 对照[板型与接线说明](firmware/README.zh-CN.md)确认硬件型号、电平和引导程序。
 2. 从[最新发行版](https://github.com/probex-embedded/probex-firmware/releases/latest)下载镜像包，核对校验和。
@@ -57,11 +66,12 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 
 ## 自动编译与打包
 
-打开 [Build firmware](https://github.com/probex-embedded/probex-firmware/actions/workflows/firmware.yml)，选择 **Run workflow** 和要构建的分支。成功后从 **Artifacts** 下载构建产物，解压外层文件，在 ZIP 所在目录运行 `sha256sum -c *.zip.sha256`。镜像包内含 7 个应用镜像、4 个引导程序、许可文本和逐文件校验清单。
+在 [Build firmware](https://github.com/probex-embedded/probex-firmware/actions/workflows/firmware.yml) 里选择分支，点击 **Run workflow**。构建完成后，在 **Artifacts** 里按板型下载，解压后运行 `sha256sum -c *.sha256`。
 
-固件、工作流或许可证发生变动时，拉取请求和主分支推送会自动构建。普通构建以提交号区分。Actions 产物保留 30 天。
+- **Pico 2** 选 `ProbeX-Pico2-RP2350`，里面是可直接刷写的 UF2 和校验文件。
+- **HPM53xx** 选 `ProbeX-HPM53xx-…-images`，镜像包内有 7 个应用镜像、4 个引导程序和逐文件校验清单。
 
-**发布正式版**。在要发布的提交上新建 `vMAJOR.MINOR.PATCH` 格式的 Git 标签并推送到 GitHub。工作流从标签读取应用固件版本，构建和校验通过后自动创建[正式版](https://github.com/probex-embedded/probex-firmware/releases)，生成发布说明并附上镜像 ZIP 和 `.zip.sha256` 校验文件。手动运行不会发布，重跑不会覆盖已有版本。
+PR 和主分支上的固件改动会自动构建，产物保留 30 天。推送新的 `vMAJOR.MINOR.PATCH` 标签后，工作流会用标签中的版本号构建固件，并将 Pico 2 UF2、HPM 镜像包和各自的校验文件发布到 GitHub Releases。
 
 ## 移植到自己的 MCU
 

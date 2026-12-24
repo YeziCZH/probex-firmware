@@ -26,7 +26,14 @@ static bool s_release_read_early;
 static bool s_x315;
 #endif
 
-#ifndef PROBEX_WCH_PACKED_RVSWD
+#if defined(PROBEX_WCH_PIO)
+static probex_status_t rvswd_phased_exchange(uint8_t address, uint16_t header, uint32_t write_data,
+                                            bool write, wch_rvswd_capture_t *capture)
+{
+    (void)address;
+    return probex_wch_rvswd_pio_short((uint8_t)header, write_data, s_release_read_early, capture);
+}
+#elif !defined(PROBEX_WCH_PACKED_RVSWD)
 static void put_wire_value(uint8_t *symbols, unsigned bits, uint32_t value)
 {
     while (bits != 0U)
@@ -151,6 +158,29 @@ probex_status_t wch_rvswd_data0_pair(uint32_t *data, bool write, uint32_t *abstr
 }
 #endif
 
+#ifdef PROBEX_WCH_PIO
+probex_status_t wch_rvswd_batch(uint8_t address, wch_rvswd_batch_t *batch)
+{
+    if (!batch || address >= (1U << WCH_RVSWD_ADDRESS_BITS) || ((batch->write == NULL) == (batch->read == NULL)) ||
+        (batch->abstractcs && (address != 4U || !batch->poll_limit)) || batch->words > SIZE_MAX / 4U)
+        return PROBER_STATUS_INVALID_ARGUMENT;
+    batch->completed = batch->frames = 0;
+    /* CPBR can change the negotiated ACK policy. Keep its signature check. */
+    if (address == RVSWD_CPBR && batch->read) {
+        for (; batch->completed < batch->words; ++batch->completed) {
+            uint32_t value;
+            ++batch->frames;
+            probex_status_t status = wch_rvswd_exchange(address, 0, &value);
+            if (status != PROBER_STATUS_OK) return status;
+            probex_store_le32(batch->read + 4U * batch->completed, value);
+        }
+        return PROBER_STATUS_OK;
+    }
+    const uint8_t header = (address << 1) | (batch->write != NULL);
+    return probex_wch_rvswd_pio_batch(header, s_release_read_early, s_allow_pullup_ack, batch);
+}
+#endif
+
 bool wch_rvswd_data1_available(void)
 {
     return !s_long_frame;
@@ -181,7 +211,7 @@ static probex_status_t rvswd_attach(uint32_t clock_hz, bool long_frame, bool nar
     if (status != PROBER_STATUS_OK)
         return status;
     s_long_frame = long_frame;
-#ifndef PROBEX_WCH_PACKED_RVSWD
+#if !defined(PROBEX_WCH_PACKED_RVSWD) && !defined(PROBEX_WCH_PIO)
     if (long_frame) {
         status = probex_wch_rvswd_run(NULL, 100U, true, NULL, NULL);
         if (status == PROBER_STATUS_OK)

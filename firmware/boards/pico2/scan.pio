@@ -1,0 +1,376 @@
+; SPDX-License-Identifier: BSD-3-Clause
+; SWD header: direction, remainder modulo 32, bit count minus one.
+; Drive or release SWDIO with SWCLK low. The final push acknowledges
+; the falling edge even when autopush just delivered a complete word.
+.program swd
+.side_set 1
+header:
+    out pindirs, 1    side 0
+    out x, 15         side 0
+public count:
+    out y, 16         side 0
+.wrap_target
+    out pins, 1       side 0 [1]
+    jmp y-- more      side 1
+    in pins, 1        side 1
+finish:
+    jmp !x flush      side 0
+    out null, 32      side 0
+flush:
+    push block        side 0
+    jmp header        side 0
+more:
+    in pins, 1        side 1
+.wrap
+; At low rates the SM wraps from count to early instead. Sample on
+; the rising edge and keep the same four cycles per SWCLK period.
+public early:
+    out pins, 1       side 0 [1]
+    in pins, 1        side 1
+    jmp y-- early     side 1
+    jmp finish        side 0
+
+; Automatic pull every 16 symbols and push every 16 TDO bits. The header
+; supplies a partial-word flag in X and the total clock count minus one
+; in Y. Keep the clock low while blocked on the next header.
+.program jtag
+.side_set 1
+header:
+    out x, 16         side 0
+public count:
+    out y, 16         side 0
+.wrap_target
+    out pins, 2       side 0 [1]
+    jmp y-- more      side 1
+    in pins, 1        side 1
+finish:
+    jmp !x header     side 0
+    out null, 32      side 0
+    push block        side 0
+    jmp header        side 0
+more:
+    ; Sample one SM cycle after the rising edge, including the last bit.
+    in pins, 1        side 1
+.wrap
+; Late TDO sampling for fast ARM JTAG. Sample at the falling edge
+; before the target can shift out its next bit.
+public late:
+    out pins, 2       side 0
+    nop               side 1 [1]
+    in pins, 1        side 0
+    jmp y-- late      side 0
+    jmp finish        side 0
+
+; PIO1 SM0. Same header and FIFO packing as JTAG, with TDI inverted
+; by the producer. Each logical bit uses three physical TCKC slots.
+.program oscan1
+.side_set 1
+header:
+    out x, 16         side 0
+    out y, 16         side 0
+.wrap_target
+symbol:
+    out pins, 1       side 0     ; preload nTDI while released
+    set pindirs, 1    side 0
+    nop               side 1 [1]
+    out pins, 1       side 0 [1] ; TMS
+    nop               side 1
+public release:
+    set pindirs, 0    side 1     ; release before the TDO falling edge
+    nop               side 0 [1]
+    jmp y-- more      side 1
+    in pins, 1        side 1
+finish:
+    jmp !x header     side 0
+    out null, 32      side 0
+    push block        side 0
+    jmp header        side 0
+more:
+    in pins, 1        side 1
+.wrap
+; Wrap from release to early to sample TDO on the TCKC rising edge.
+public early:
+    nop               side 0 [1]
+    in pins, 1        side 1
+    jmp y-- symbol    side 1
+    jmp finish        side 0
+
+; Five cycles per TCKC at 25/30 MHz. The falling-edge TDO sample is
+; also the first low cycle of the next nTDI slot. Keep TMSC released
+; through that edge, preloading the output latch before enabling it.
+.program oscan1_late
+.side_set 1
+header:
+    out x, 16         side 0
+    out y, 16         side 0
+.wrap_target
+    out pins, 1       side 0
+    set pindirs, 1    side 0
+    nop               side 1 [1]
+    out pins, 1       side 0 [2]
+    nop               side 1
+    set pindirs, 0    side 1
+    nop               side 0 [2]
+    jmp y-- more      side 1 [1]
+    in pins, 1        side 0
+    jmp !x header     side 0
+    out null, 32      side 0
+    push block        side 0
+    jmp header        side 0
+more:
+    in pins, 1        side 0
+.wrap
+
+; PIO2 SM0, eight cycles per SDI reference tick. The output latch
+; stays low. Only the output enable changes, never drive SWIO high.
+.program wch_sdi
+.side_set 1 pindirs
+.wrap_target
+    out x, 32          side 0
+bitloop:
+    out y, 1           side 0
+    jmp !y longpulse   side 1 [8]
+    nop                side 0 [15]
+    nop                side 0 [14]
+    in pins, 1         side 0 [14]
+    jmp released       side 0
+longpulse:
+    nop                side 1 [15]
+    nop                side 1 [14]
+    in pins, 1         side 1 [15]
+released:
+    nop                side 0 [15]
+    nop                side 0 [7]
+    wait 1 pin 0       side 0 [13]
+    jmp x-- bitloop    side 0
+    out null, 32       side 0
+    push block         side 0
+.wrap
+
+; PIO2 SM0, loaded instead of SDI. Each phase occupies whole FIFO words.
+; Header: count (6), turnaround delay (5), first pair, narrow reply (1).
+; Each subsequent pair holds SWIO level followed by output enable.
+.program wch_rvswd
+.side_set 1
+.wrap_target
+    pull block         side 1
+    set pins, 0        side 1 [7] ; START
+phase:
+    out x, 6           side 1
+    jmp !x stop        side 1
+    out y, 5           side 1
+    jmp x-- first      side 1
+first:
+    out pins, 1        side 0
+    out pindirs, 1     side 0
+hold:
+    jmp y-- hold       side 0 [5]
+    out y, 1           side 0
+    jmp !y normal      side 0
+    jmp x-- narrow     side 1 [1] ; match later narrow slots
+narrow:
+    in pins, 1         side 1
+    out null, 2        side 0 ; line already released
+    nop                side 1
+    jmp x-- narrow     side 1
+    in pins, 1         side 1
+    jmp finish         side 1
+normal:
+    jmp x-- again      side 1
+    in pins, 1         side 1
+finish:
+    out null, 32       side 1
+    jmp phase          side 1
+again:
+    in pins, 1         side 1
+    out pins, 1        side 0
+    out pindirs, 1     side 0
+    jmp x-- again      side 1
+    in pins, 1         side 1
+    jmp finish         side 1
+stop:
+    set pins, 1        side 1 [3]
+    out null, 32       side 1
+    push block         side 1
+.wrap
+
+; Same descriptors and phase boundaries as wch_rvswd. Sample on the
+; rising edge, keeping the narrow low pulse at one cycle.
+.program wch_rvswd_early
+.side_set 1
+.wrap_target
+    pull block         side 1
+    set pins, 0        side 1 [7] ; START
+phase:
+    out x, 6           side 1
+    jmp !x stop        side 1
+    out y, 5           side 1
+    jmp x-- first      side 1
+first:
+    out pins, 1        side 0
+    out pindirs, 1     side 0
+hold:
+    jmp y-- hold       side 0 [5]
+    out y, 1           side 0
+    jmp !y normal      side 0
+    jmp narrow         side 0
+next_narrow:
+    out null, 2        side 0
+narrow:
+    in pins, 1         side 1
+    jmp x-- next_narrow side 1 [1]
+    jmp finish         side 1
+again:
+    out pins, 1        side 0
+    out pindirs, 1     side 0
+normal:
+    in pins, 1         side 1
+    jmp x-- again      side 1
+finish:
+    out null, 32       side 1
+    jmp phase          side 1
+stop:
+    set pins, 1        side 1 [3]
+    out null, 32       side 1
+    push block         side 1
+.wrap
+
+; Five cycles per bit. Sample on the falling edge, or at the same
+; offset with CLK held high for the last bit before a phase change.
+; Eight cycles per hold iteration keep turn/status waits above minimum.
+.program wch_rvswd_late
+.side_set 1
+.wrap_target
+    pull block         side 1
+    set pins, 0        side 1 [9] ; START
+phase:
+    out x, 6           side 1
+    jmp !x stop        side 1
+    out y, 5           side 1
+    jmp x-- first      side 1
+first:
+    out pins, 1        side 0
+    out pindirs, 1     side 0
+hold:
+    jmp y-- hold       side 0 [7]
+    out y, 1           side 0
+    jmp !y normal      side 0
+    jmp x-- narrow     side 1 [3]
+narrow:
+    in pins, 1         side 0
+    out null, 2        side 1 [2] ; line already released
+    jmp x-- narrow     side 1
+    in pins, 1         side 1
+    jmp finish         side 1
+normal:
+    jmp x-- again      side 1 [1]
+    in pins, 1         side 1
+finish:
+    out null, 32       side 1
+    jmp phase          side 1
+again:
+    in pins, 1         side 0
+    out pins, 1        side 0
+    out pindirs, 1     side 0
+    jmp x-- again      side 1 [1]
+    in pins, 1         side 1
+    jmp finish         side 1
+stop:
+    set pins, 1        side 1 [4]
+    out null, 32       side 1
+    push block         side 1
+.wrap
+
+; Banked SWD reads. One command per word, LSB-first request then
+; 16-bit low hold count. Autopush at ACK + 29 bits. A bad ACK
+; stops before the data phase and returns a pair with invalid low bits.
+.program mem_swd
+.side_set 1
+.wrap_target
+    pull block          side 0
+    set x, 7            side 0
+req:
+    out pins, 1         side 0 [1]
+    jmp x-- req         side 1 [2]
+    set pindirs, 0      side 0 [1]
+    set x, 2            side 1 [2]
+ack:
+    nop                 side 0 [1]
+    nop                 side 1
+    in pins, 1          side 1
+    jmp x-- ack         side 1
+    mov x, ::isr        side 0
+    set y, 4            side 0
+    jmp x!=y fail       side 0
+    set x, 31           side 0
+bits:
+    nop                 side 0 [1]
+    nop                 side 1
+    in pins, 1          side 1
+    jmp x-- bits        side 1
+    nop                 side 0 [1]
+    nop                 side 1
+    in pins, 1          side 1 [1]
+    set pins, 0         side 0 [1]
+    out y, 16           side 1 [2]
+    ; Two SWDIO-low idle clocks, then hold SWCLK low.
+    set pindirs, 1      side 0 [1]
+    nop                 side 1 [2]
+    nop                 side 0 [1]
+    nop                 side 1 [2]
+    push block          side 0
+hold:
+    jmp y-- hold        side 0
+.wrap
+fail:
+    nop                 side 1 [2]
+stop:
+    push block          side 0
+    jmp stop            side 0
+
+; Banked JTAG-DP APACC. TX fields: hold:12, request loop count:5,
+; three TDI/TMS pairs, data loop count:5, idle minus one:4. TDO sampled on
+; the falling edge. One optional bypass clock after the data word.
+.program mem_jtag
+.side_set 1
+.wrap_target
+    pull block          side 0
+    out y, 12           side 0
+    set pins, 2         side 0
+    nop                 side 1 [1]
+    set pins, 0         side 0 [2]
+    nop                 side 1 [1]
+    nop                 side 0 [2]
+    nop                 side 1 [1]
+    out x, 5            side 0 [1]
+req:
+    out pins, 2         side 0
+    nop                 side 1 [1]
+    in pins, 1          side 0
+    jmp x-- req         side 0
+    ; Deliver ACK before Update-DR so software can queue a retry.
+    push block          side 0
+    out x, 5            side 0
+bits:
+    set pins, 0         side 0
+    nop                 side 1 [1]
+    in pins, 1          side 0
+    jmp x-- bits        side 0
+    set pins, 2         side 0
+    nop                 side 1 [1]
+    in pins, 1          side 0 [1]
+update:
+    set pins, 2         side 0
+    nop                 side 1 [1]
+    set pins, 0         side 0 [2]
+    nop                 side 1 [1]
+    ; Data autopushed after 32 bits. Discard optional bypass bit.
+    mov isr, null       side 0
+    out x, 4            side 0
+idle:
+    nop                 side 0 [1]
+    nop                 side 1 [1]
+    jmp x-- idle        side 0
+hold:
+    jmp y-- hold        side 0
+.wrap

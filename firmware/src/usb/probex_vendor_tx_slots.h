@@ -44,10 +44,12 @@ tunnel_reply_t *probex_vendor_tx_slot_acquire(probex_vendor_tx_slot_t **slot);
  */
 bool probex_vendor_tx_slot_append(probex_vendor_tx_slot_t *slot, uint8_t tunnel, uint16_t tag,
                                   const tunnel_reply_t *tail);
-/** Count application frames before submitting a pending slot.
- * @param[in] slot Pending slot.
- * @return Number of independently tagged frames.
- */
+#ifdef PROBEX_ARM_WORKER
+/* Register a same-tag stream frame encoded after the previous body.
+ * The producer reserves the wire header before each additional body. */
+bool probex_vendor_tx_slot_stream_tail(probex_vendor_tx_slot_t *slot, uint16_t length);
+#endif
+/** Count application frames before submitting a pending slot. */
 uint8_t probex_vendor_tx_slot_frame_count(const probex_vendor_tx_slot_t *slot);
 bool probex_vendor_tx_slot_queue(probex_vendor_tx_slot_t *slot, uint8_t tunnel_id, uint8_t flags, uint16_t tag);
 probex_vendor_tx_slot_t *probex_vendor_tx_slot_pending(void);

@@ -143,10 +143,29 @@ probex_status_t wch_rvswd_data0_pair(uint32_t *data, bool write, uint32_t *abstr
  */
 probex_status_t probex_wch_rvswd_data0_pair(uint32_t *data, bool write, bool pullup, uint32_t *abstractcs);
 #endif
+#ifdef PROBEX_WCH_PIO
+/* One confirmed word per DATA frame. An optional ABSTRACTCS read must
+ * complete without busy or cmderr before publishing the word. */
+typedef struct {
+    const uint8_t *write;
+    uint8_t *read;
+    size_t words, completed;
+    uint32_t *abstractcs;
+    uint32_t busy_mask, error_mask, poll_limit, frames;
+} wch_rvswd_batch_t;
+
+probex_status_t wch_rvswd_batch(uint8_t address, wch_rvswd_batch_t *batch);
+probex_status_t probex_wch_rvswd_pio_batch(uint8_t header, bool early, bool pullup, wch_rvswd_batch_t *batch);
+
+/* The PIO engine packs the short frame directly. The caller checks the reply. */
+probex_status_t probex_wch_rvswd_pio_short(uint8_t header, uint32_t data, bool early,
+                                            wch_rvswd_capture_t *capture);
+#else
 /* With symbols absent this emits wake clocks with SWDIO held high.
  * HDMA delivers the native-endian payload and the following wire byte. */
 probex_status_t probex_wch_rvswd_run(const uint8_t *symbols, unsigned clocks, bool stop,
                                 const uint32_t *write_payload, wch_rvswd_capture_t *capture);
+#endif
 
 static inline probex_status_t wch_rvswd_short_status(const wch_rvswd_capture_t *capture,
                                                      bool write, bool allow_pullup_ack)

@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md) · [Wire protocol](firmware/docs/ProbeX-Protocol.md) · [Porting guide](firmware/ports/template/README.md) · [Downloads](https://github.com/probex-embedded/probex-firmware/releases/latest) · [BSD-3-Clause](LICENSE)
 
-**One high-speed USB debug probe for Arm, RISC-V, WCH, FPGAs and peripheral fixtures.**
+**One USB debug probe for Arm, RISC-V, WCH, FPGAs and peripheral fixtures.**
 
 ProbeX is an open USB debug protocol with a portable C11 firmware core. Host developers can reuse one communication layer across probes. Hardware developers can bring the core to their own MCU.
 
@@ -32,14 +32,14 @@ These measurements use reference hardware and report USB payload throughput. Res
 |---|---|---|---|
 | **Raw Bitstream Scan** | 30 MHz | **3.48 MB/s** (4-wire JTAG) · **1.06 MB/s** (2-wire cJTAG) | High-speed FPGA bitstream loading and raw TAP scanning |
 | **Arm SRAM & SEGGER RTT** | 30 MHz | SWD **2.32 / 2.31 MB/s** · JTAG **2.00 / 1.99 MB/s** | SWD SEGGER RTT reaches **2.01 / 1.96 MB/s** (Up/Down) |
+| **Pico 2 · USB FS · SRAM read / write** | 30 MHz | SWD **1.069 / 0.881 MB/s** · JTAG **1.069 / 0.880 MB/s** | STM32F103ZET6, two queued 4 KiB requests, including USB |
+| **Pico 2 · USB FS · Periodic sampling** | 30 MHz | SWD **200 kSa/s** · JTAG **250 kSa/s** | One 32-bit variable, nearly 6 million samples per run with zero loss |
 | **RISC-V Memory & SEGGER RTT** | 30 MHz | 4-wire JTAG **1.85 / 1.82 MB/s** · cJTAG **627 / 628 kB/s** | 4-wire JTAG SEGGER RTT reaches **1.47 / 1.49 MB/s** (Up/Down) |
 | **WCH QingKe Debug** | 24 MHz / 10 MHz | RVSWD **700.6 kB/s** (CH32X315) · SDI **76.6 kB/s** | Supports live in-session SDI → RVSWD switch |
 | **16-register snapshots** | 30 MHz | Arm SWD **518 µs** · Arm JTAG **517 µs** · RISC-V JTAG **584–632 µs** | Arm results are median times for one batch of Cortex-M R0–R15 reads on akaLink Lite |
 | **Free-running capture** | 30 MHz | SWD **381,100 samples/s** · RISC-V JTAG **202,847 samples/s** | One 4 B word per sample. Four discontiguous RISC-V regions totaling 16 B reached **49,536 sets/s** |
 
 ## Supported hardware
-
-The HPM53xx reference port ships images for five boards. For another MCU, start with the [porting template](firmware/ports/template/README.md).
 
 | Board | Debug and peripherals | Wiring and updates |
 |---|---|---|
@@ -48,8 +48,17 @@ The HPM53xx reference port ships images for five boards. For another MCU, start 
 | **HPM5300EVK** | All six transports, SPI, GPIO, UART | Fixed 3.3 V, TinyUF2 or XIP |
 | **ProbeX OB** (`HPM5100EVKRevB`) | RISC-V JTAG / cJTAG, UART | Onboard probe, TinyUF2 |
 | **akaLink Lite** | All six transports, nRESET, UART | UART shares TDI/TDO pins, TinyUF2 |
+| [**Raspberry Pi Pico 2 (RP2350)**](firmware/ports/rp2350/README.md) | Arm SWD / JTAG, RISC-V JTAG / cJTAG, WCH SDI / RVSWD | Fixed 3.3 V, nRESET, UART0, USB Full Speed · BOOTSEL, standalone UF2 |
 
-## Quick start
+## Turn a Pico 2 into a debug probe
+
+Pico 2 is the first ProbeX board with **USB Full Speed (12 Mbit/s)**. Three wires are enough for SWD on a 3.3 V STM32 board.
+
+1. Download `ProbeX-Pico2-RP2350.uf2` and its `.sha256` file from [Releases](https://github.com/probex-embedded/probex-firmware/releases).
+2. Hold BOOTSEL while plugging in USB, release the button and drag the UF2 onto the new drive. The board reboots as **ProbeX Pico 2**.
+3. Power the target separately. Connect GND to GND, GP3 to SWDIO and GP4 to SWCLK. See the [pinout for JTAG, WCH and UART](firmware/ports/rp2350/README.md#接线).
+
+## HPM quick start
 
 1. Check your model, voltage levels and bootloader in the [board and wiring guide](firmware/README.md).
 2. Download the image bundle from the [latest release](https://github.com/probex-embedded/probex-firmware/releases/latest) and verify its checksum.
@@ -57,11 +66,12 @@ The HPM53xx reference port ships images for five boards. For another MCU, start 
 
 ## Automated builds
 
-Open [Build firmware](https://github.com/probex-embedded/probex-firmware/actions/workflows/firmware.yml), select **Run workflow** and choose a branch. Download the result under **Artifacts**, extract the outer archive and run `sha256sum -c *.zip.sha256` beside the image ZIP. The bundle contains seven application images, four bootloaders, license texts and per-file checksums.
+Choose a branch in [Build firmware](https://github.com/probex-embedded/probex-firmware/actions/workflows/firmware.yml) and select **Run workflow**. Download the artifact for your board, extract it and run `sha256sum -c *.sha256`.
 
-Pull requests and pushes to the default branch trigger builds for firmware, workflow or license changes. Ordinary builds use the commit ID in the filename. Actions artifacts expire after 30 days.
+- **Pico 2** — `ProbeX-Pico2-RP2350` contains the UF2 and its checksum.
+- **HPM53xx** — `ProbeX-HPM53xx-…-images` contains the image ZIP and its checksum. The ZIP includes seven applications, four bootloaders and per-file checksums.
 
-**Publish a release** by creating a new `vMAJOR.MINOR.PATCH` Git tag on the intended commit and pushing it to GitHub. The workflow sets the application firmware version from the tag. After the build and checks pass, it publishes a [GitHub Release](https://github.com/probex-embedded/probex-firmware/releases) with generated notes, the image ZIP and its `.zip.sha256` checksum. Manual runs never publish. Reruns leave existing releases unchanged.
+Firmware changes on pull requests and the default branch trigger builds. Artifacts expire after 30 days. Pushing a new `vMAJOR.MINOR.PATCH` tag sets the firmware version and publishes the Pico 2 UF2, HPM ZIP and their checksums to GitHub Releases.
 
 ## Bring ProbeX to another MCU
 

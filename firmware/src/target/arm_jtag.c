@@ -533,6 +533,8 @@ probex_status_t arm_jtag_sample_begin(uint8_t ap, uint32_t address)
     return PROBER_STATUS_OK;
 }
 
+bool arm_jtag_sample_bypass(void) { return s_bypass_taps != 0U; }
+
 probex_status_t arm_jtag_timer_begin(uint8_t ap, uint32_t address, bool banked)
 {
     if (!fast_geometry())
@@ -670,6 +672,25 @@ static bool mem_burst(unsigned words, const uint8_t *write, uint8_t *read)
     return true;
 }
 
+#ifdef PROBEX_ARM_MEM_PIPELINE
+/* SELECT and non-incrementing CSW are owned by the current DFP run.
+ * Pipeline TAR -> DRW -> CTRL/STAT, but retire each item before issuing
+ * the next TAR so a target fault has an unambiguous index. */
+probex_status_t arm_jtag_mem_scan(uint32_t address, bool read, uint32_t *value)
+{
+    uint8_t data[4];
+    if (!arm_jtag_active() || probex_usb_protocol_reset_pending())
+        return PROBER_STATUS_CANCELLED;
+    if (!instruction(ARM_JTAG_IR_APACC) ||
+        !ap_scan(ARM_JTAG_TAR_W, address, NULL) ||
+        !ap_scan(read ? ARM_JTAG_DRW_R : ARM_JTAG_DRW_W, read ? 0U : *value, NULL) ||
+        !drain_read_with_status(data))
+        return PROBER_STATUS_IO_FAULT;
+    *value = read ? probex_load_le32(data) : 0U;
+    return PROBER_STATUS_OK;
+}
+#endif
+
 /* TAR was set to zero without accessing memory. Reading it clears the
  * stale AP read payload on TDO before driving the address and write data
  * on TDI. The first DRW checks the new TAR write's ACK. */
@@ -697,6 +718,13 @@ probex_status_t arm_jtag_memory(uint8_t ap, uint32_t address, unsigned words,
     const bool batch = fast_geometry() && (board->arm_mem_burst_all_rates || hz >= 1000000U);
     const bool split = batch && board->arm_jtag_split_io_min_hz && hz >= board->arm_jtag_split_io_min_hz;
     uint32_t tar = split ? 0U : address;
+#ifdef PROBEX_ARM_MEM_PIPELINE
+    /* The first DRW consumes the pending TAR acknowledgement. */
+    if (batch && !split) {
+        if (!instruction(ARM_JTAG_IR_APACC) || !ap_scan(ARM_JTAG_TAR_W, tar, NULL))
+            goto fault;
+    } else
+#endif
     if (!word(ARM_JTAG_IR_APACC, ARM_JTAG_TAR_W, &tar) || !instruction(ARM_JTAG_IR_APACC) ||
         (split && !select_split_window(address)))
         goto fault;

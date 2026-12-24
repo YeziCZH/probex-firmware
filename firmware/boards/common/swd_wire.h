@@ -22,6 +22,9 @@ bool swd_wire_phase(unsigned period, unsigned clocks, bool drive, uint32_t tx,
 
 bool swd_wire_packet(unsigned period, uint8_t request, uint32_t *data, uint8_t *ack,
                      unsigned idle, bool lead_idle);
+/* Complete an already acknowledged request, including ORUN and invalid ACK recovery. */
+bool swd_wire_finish(unsigned period, uint8_t request, uint32_t *data, uint8_t ack, unsigned idle);
+
 bool swd_wire_packet_retry(unsigned period, uint8_t request, uint32_t *data, uint8_t *ack,
                            unsigned idle, bool lead_idle);
 bool swd_wire_select_sequence(unsigned period);

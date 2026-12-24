@@ -554,6 +554,9 @@ static probex_status_t handle_arm_swj_pins(const probex_session_t *session, cons
     return status;
 }
 
+#ifdef PROBEX_DAP_BATCH_RAMFUNC
+PROBEX_DAP_BATCH_RAMFUNC
+#endif
 static probex_status_t handle_execute_dap_batch(const probex_session_t *session, const tunnel_frame_t *request,
                                                tunnel_reply_t *reply)
 {
@@ -617,6 +620,15 @@ static probex_status_t handle_execute_dap_batch(const probex_session_t *session,
     const uint64_t started = probex_pal_cycles_now();
     unsigned completed = 0U;
     uint8_t ack = 0U;
+#ifdef PROBEX_ARM_MEM_PIPELINE
+    /* Keep mixed, subword, fault-tolerant and ADIv6 batches on the
+     * general path. Never carry a configured AP across USB requests. */
+    bool pipeline = count > 1U && (!jtag || (attached && !arm_jtag_uses_protocol_v1()));
+    for (unsigned i = 0; pipeline && i < count; ++i)
+        pipeline = ops[i].kind == ARM_DFP_OP_MEM_AP && !ops[i].ignore_fault &&
+                   ops[i].data[1] == 32U && ops[i].data[0] == ops[0].data[0];
+    arm_dap_mem_run_t run = {0};
+#endif
     for (; completed < count; ++completed) {
         ack = 0U;
         status = dfp_wire_safety();
@@ -632,6 +644,21 @@ static probex_status_t handle_execute_dap_batch(const probex_session_t *session,
         arm_dap_batch_result_t receipt = {0U};
         if (op->kind == ARM_DFP_OP_TARGET_SELECT || (!jtag && op->kind == ARM_DFP_OP_SWJ_OUT))
             tunnel_arm_native_forget();
+#ifdef PROBEX_ARM_MEM_PIPELINE
+        if (pipeline) {
+            const uint8_t *data = op->data;
+            uint32_t word = probex_load_le32(data + 8U);
+            if (!run.active)
+                status = arm_dap_mem_run_begin(&run, jtag, data[0]);
+            if (status == PROBER_STATUS_OK)
+                status = arm_dap_mem_run_word(&run, probex_load_le32(data + 4U), data[2] != 0U, &word);
+            if (status == PROBER_STATUS_OK)
+                status = dfp_wire_safety();
+            if (status == PROBER_STATUS_OK && completed + 1U == count)
+                status = arm_dap_mem_run_end(&run);
+            value = word;
+        } else
+#endif
         status = jtag && (op->kind == ARM_DFP_OP_JTAG || op->kind == ARM_DFP_OP_SWJ_OUT)
             ? execute_dfp_jtag_op(op, hz, attached, &value)
             : execute_dfp_dap_op(op, jtag, &receipt, &value);
@@ -644,6 +671,13 @@ static probex_status_t handle_execute_dap_batch(const probex_session_t *session,
         status = PROBER_STATUS_OK;
     }
 
+#ifdef PROBEX_ARM_MEM_PIPELINE
+    if (run.active) {
+        const probex_status_t cleanup = arm_dap_mem_run_end(&run);
+        if (cleanup != PROBER_STATUS_OK)
+            status = cleanup;
+    }
+#endif
     if (!attached)
         stop_dfp_wire(jtag);
     else if (status != PROBER_STATUS_OK && status != PROBER_STATUS_TIMEOUT && status != PROBER_STATUS_UNAVAILABLE)
@@ -1126,6 +1160,9 @@ probex_status_t tunnel_arm_handle(probex_session_t *session, const tunnel_frame_
     }
     if ((opcode == ARM_OP_MEM_READ || opcode == ARM_OP_MEM_WRITE || opcode == ARM_OP_PERIODIC_DUMP ||
          opcode == ARM_OP_STRICT_DUMP ||
+#ifdef PROBEX_ARM_WORKER
+         opcode == ARM_OP_SAMPLE_STREAM ||
+#endif
          opcode == ARM_OP_RTT || opcode == ARM_OP_CORE_REGISTER_BATCH || opcode == ARM_OP_NRESET) &&
         probex_pin_require(owners) != PROBER_STATUS_OK) {
         return reply_status(reply, opcode, PROBER_STATUS_RESOURCE_CONFLICT);
@@ -1148,6 +1185,9 @@ probex_status_t tunnel_arm_handle(probex_session_t *session, const tunnel_frame_
     case ARM_OP_MEM_READ:
     case ARM_OP_MEM_WRITE:
         return handle_arm_dap_memory(session, request, reply);
+#ifdef PROBEX_ARM_WORKER
+    case ARM_OP_SAMPLE_STREAM:
+#endif
     case ARM_OP_PERIODIC_DUMP:
         return tunnel_arm_periodic_dump_handle(session, request, reply);
 #ifdef PROBEX_ENABLE_ARM_STRICT_DUMP

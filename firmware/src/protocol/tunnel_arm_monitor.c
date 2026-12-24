@@ -9,6 +9,9 @@
 #include <string.h>
 
 #include "arm_dap.h"
+#ifdef PROBEX_ARM_WORKER
+#include "arm_worker.h"
+#endif
 #include "arm_jtag.h"
 #include "board_hal.h"
 #include "debug_transport.h"
@@ -59,6 +62,18 @@ static uint64_t arm_monitor_ticks(void)
 probex_status_t tunnel_arm_periodic_dump_handle(const probex_session_t *session, const tunnel_frame_t *request,
                                                 tunnel_reply_t *reply)
 {
+#ifdef PROBEX_ARM_WORKER
+    if (request->opcode == ARM_OP_SAMPLE_STREAM) {
+        unsigned length = request->body_length;
+        if (length < 14U)
+            return reply_status(reply, request->opcode, PROBER_STATUS_LENGTH_MISMATCH);
+        probex_status_t status = arm_monitor_transport(probex_load_le32(request->body));
+        if (status == PROBER_STATUS_OK)
+            status = arm_stream_begin(session, request->body, length);
+        reply->deferred = status == PROBER_STATUS_OK;
+        return reply_status(reply, request->opcode, status);
+    }
+#endif
     const uint8_t opcode = ARM_OP_PERIODIC_DUMP;
     if (request->body_length < ARM_DUMP_REQUEST_SIZE ||
         (request->body_length - ARM_DUMP_REQUEST_SIZE) % ARM_DUMP_REGION_SIZE)

@@ -910,6 +910,14 @@ probex_status_t trv_handle_periodic_memory_region_dump(const tunnel_frame_t *req
          * streams return the first sample immediately. */
         samples_per_frame = fits_paced_batch || fits_fixed_word ? (uint16_t)sample_count :
             (period_us == 0U ? (uint16_t)maximum_per_frame : 1U);
+#ifdef PROBEX_SBA_REGION_INCREMENT
+        /* Keep the immediate first reply. Amortize setup over about 1 ms
+         * thereafter, subject to the negotiated frame and USB yield. */
+        if (period_us && period_us <= RISCV_DEBUG_PACED_BATCH_PERIOD_US &&
+            stream_access_size == 4U && sample_bytes >= 8U && sample_bytes <= 64U &&
+            !fits_paced_batch && !fits_fixed_word)
+            samples_per_frame = (uint16_t)MIN(maximum_per_frame, MIN(32U, 1000U / period_us));
+#endif
     }
     if ((samples_per_frame == 0U) || (samples_per_frame > maximum_per_frame)) {
         return trv_reply_status(reply, RISCV_DEBUG_OP_PERIODIC_REGION_DUMP, PROBER_STATUS_INVALID_ARGUMENT);

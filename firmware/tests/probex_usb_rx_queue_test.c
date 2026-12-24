@@ -33,5 +33,21 @@ int main(void)
         }
         assert(probex_usb_rx_queue_free_count(&queue) == sizeof(storage));
     }
+    /* Keep a full queue under backpressure while both ring indices wrap.
+     * The producer must reuse the single released slot, never a ready one. */
+    uint8_t index, *data;
+    for (unsigned i = 0; i < sizeof(storage) * 4U; ++i) {
+        if (i >= sizeof(storage)) {
+            assert(!probex_usb_rx_queue_acquire_usb(&queue, &index, &data));
+            assert(probex_usb_rx_queue_peek(&queue, &data) == 1U);
+            assert(*data == (uint8_t)(i - sizeof(storage)));
+            probex_usb_rx_queue_consume(&queue, 1U);
+        }
+        assert(probex_usb_rx_queue_acquire_usb(&queue, &index, &data));
+        *data = (uint8_t)i;
+        assert(probex_usb_rx_queue_complete_usb(&queue, index, 1U, NULL));
+    }
+    probex_usb_rx_queue_flush(&queue);
+    assert(probex_usb_rx_queue_free_count(&queue) == sizeof(storage));
     return 0;
 }

@@ -69,8 +69,17 @@ bool probex_usb_rx_queue_acquire_usb(probex_usb_rx_queue_t *queue, uint8_t *inde
     }
     *index = 0U;
     *buffer = NULL;
-    slot = queue->slots;
-    for (candidate = 0U; candidate < PROBER_USB_RX_QUEUE_BUFFER_COUNT; ++candidate, ++slot) {
+    /* On packet-oriented ports start after the last completed buffer.
+     * The ready ring has one more index than there are buffers. */
+    candidate = 0U;
+    if (PROBER_USB_RX_QUEUE_BUFFER_COUNT > 8U && queue->ready_head != queue->ready_tail) {
+        unsigned last = queue->ready_head ? queue->ready_head - 1U : PROBER_USB_RX_QUEUE_BUFFER_COUNT;
+        candidate = queue->ready_indices[last] + 1U;
+    }
+    for (unsigned i = 0; i < PROBER_USB_RX_QUEUE_BUFFER_COUNT; ++i, ++candidate) {
+        if (candidate == PROBER_USB_RX_QUEUE_BUFFER_COUNT)
+            candidate = 0U;
+        slot = &queue->slots[candidate];
         if ((slot->state == PROBER_USB_RX_QUEUE_FREE) && (slot->data != NULL)) {
             slot->length = 0U;
             slot->offset = 0U;
