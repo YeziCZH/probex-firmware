@@ -7,13 +7,14 @@
 #include "probex_usb.h"
 
 enum { RESET_PIN = 6 };
+#define SCAN_MHZ_BITMAP (0x1fffU | (1U << 15) | (1U << 20) | (1U << 25) | (1U << 30))
 static const probex_board_info_t info = {
     .cpu_clock_hz = 150000000,
     .jtag_max_clock_hz = PROBER_FIRMWARE_JTAG_MAX_HZ,
     .arm_jtag_max_clock_hz = PROBER_FIRMWARE_JTAG_MAX_HZ,
-    .swd_max_clock_hz = 12000000,
-    .swd_clock_bitmap_word0 = 0x1fff,
-    .arm_jtag_clock_bitmap_word0 = 0x1fff | (1U << 15) | (1U << 20) | (1U << 25) | (1U << 30),
+    .swd_max_clock_hz = 30000000,
+    .swd_clock_bitmap_word0 = SCAN_MHZ_BITMAP,
+    .arm_jtag_clock_bitmap_word0 = SCAN_MHZ_BITMAP,
     .swd_clock_bitmap_word3 = (1U << 5) | (1U << 11),
     .arm_jtag_clock_bitmap_word3 = (1U << 5) | (1U << 11),
     .target_reset_supported = true,

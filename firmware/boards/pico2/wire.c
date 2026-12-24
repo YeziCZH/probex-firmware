@@ -46,7 +46,7 @@ static void disconnect(void)
         gpio_init(pin);
         gpio_disable_pulls(pin);
     }
-    if (initialized) hw_clear_bits(&pio0->input_sync_bypass, 1u << TDO);
+    if (initialized) hw_clear_bits(&pio0->input_sync_bypass, (1u << TDO) | (1u << MODE));
     active = OFF;
     rate = 0;
 }
@@ -85,8 +85,8 @@ static bool start(enum link link, uint32_t hz)
     sm_config_set_sideset_pins(&cfg, CLK);
     sm_config_set_out_pins(&cfg, swd ? MODE : TDI, swd ? 1 : 2);
     sm_config_set_in_pins(&cfg, swd ? MODE : TDO);
-    sm_config_set_in_shift(&cfg, true, !swd, swd ? 32 : 16);
-    sm_config_set_out_shift(&cfg, true, !swd, 32);
+    sm_config_set_in_shift(&cfg, true, true, swd ? 32 : 16);
+    sm_config_set_out_shift(&cfg, true, true, 32);
     sm_config_set_clkdiv(&cfg, (float)probex_board_info()->cpu_clock_hz / (4 * hz));
     if (pio_sm_init(pio0, SM, swd ? swd_offset : jtag_offset, &cfg) != PICO_OK)
         return false;
@@ -100,10 +100,10 @@ static bool start(enum link link, uint32_t hz)
     }
     for (unsigned pin = swd ? MODE : TDI; pin <= (swd ? CLK : TDO); ++pin)
         pio_gpio_init(pio0, pin);
-    /* TDO is synchronous to our TCK. Above 15 MHz the two extra input
+    /* TDO and SWDIO are synchronous to our clock. Above 15 MHz the two extra input
      * synchronizer cycles can move the sample into the preceding bit. */
-    if (!swd && hz > 15000000)
-        hw_set_bits(&pio0->input_sync_bypass, 1u << TDO);
+    if (hz > 15000000)
+        hw_set_bits(&pio0->input_sync_bypass, 1u << (swd ? MODE : TDO));
     gpio_pull_up(MODE);
     pio_sm_set_enabled(pio0, SM, true);
     active = link;
@@ -160,33 +160,46 @@ static void resume_clock(void)
     if (active != SWD) gpio_set_outover(TDI, GPIO_OVERRIDE_NORMAL);
 }
 
-static uint32_t swd_shift(unsigned count, uint32_t data)
+/* One FIFO transaction covers up to 64 clocks, including parity and
+ * turnaround. The PIO pushes whole words followed by a partial word or zero. */
+static bool __not_in_flash_func(swd_shift)(unsigned count, bool drive, uint64_t tx, uint64_t *rx)
 {
+    if (active != SWD || !count || count > 64 || probex_usb_protocol_reset_pending())
+        return false;
     resume_clock();
-    pio_sm_put_blocking(pio0, SM, count - 1);
-    pio_sm_put_blocking(pio0, SM, data);
-    return pio_sm_get_blocking(pio0, SM) >> (32 - count);
+    unsigned tail = count & 31;
+    uint32_t header = ((count - 1) << 16) | (tail << 1) | drive;
+    pio_sm_put_blocking(pio0, SM, header);
+    pio_sm_put_blocking(pio0, SM, (uint32_t)tx);
+    if (count > 32) pio_sm_put_blocking(pio0, SM, tx >> 32);
+
+    uint64_t raw = 0;
+    for (unsigned i = 0; i < count / 32; ++i)
+        raw |= (uint64_t)pio_sm_get_blocking(pio0, SM) << (32 * i);
+    uint32_t last = pio_sm_get_blocking(pio0, SM);
+    if (tail) raw |= (uint64_t)(last >> (32 - tail)) << (count - tail);
+    driving = drive;
+    if (rx) *rx = raw;
+    return active == SWD && !probex_usb_protocol_reset_pending();
 }
 
 bool swd_wire_phase(unsigned period, unsigned clocks, bool drive, uint32_t tx,
                     uint32_t *capture, uint32_t *prefix)
 {
-    if (active != SWD || !period || !clocks || clocks > 64 || probex_usb_protocol_reset_pending())
-        return false;
-    direction(drive);
-    uint64_t raw = swd_shift(clocks > 32 ? 32 : clocks, tx);
+    uint64_t raw, data = tx;
+    if (drive && clocks > 32) data |= (uint64_t)__builtin_parity(tx) << 32;
+    if (!period || !swd_shift(clocks, drive, data, &raw)) return false;
     if (clocks > 32) {
-        raw |= (uint64_t)swd_shift(clocks - 32, drive ? __builtin_parity(tx) : 0) << 32;
         if (prefix) *prefix = (uint32_t)raw & 3;
         raw >>= clocks - 32;
     }
     if (capture) *capture = (uint32_t)raw;
-    return active == SWD;
+    return true;
 }
 
 bool probex_swd_sequence(unsigned bits, bool drive, uint64_t tx, uint64_t *rx)
 {
-    return swd_wire_sequence(rate, bits, drive, tx, rx);
+    return swd_shift(bits, drive, tx, drive ? NULL : rx);
 }
 
 bool probex_swd_exchange(uint8_t request, uint32_t *data, uint8_t *ack)

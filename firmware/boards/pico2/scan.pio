@@ -1,17 +1,24 @@
 ; SPDX-License-Identifier: BSD-3-Clause
-; FIFO pairs: bit count minus one, then LSB-first data. Stop low even
-; when the CPU is preempted between chunks. Four SM cycles per bit.
+; SWD header: direction, remainder modulo 32, bit count minus one.
+; Drive or release SWDIO with SWCLK low. The final push acknowledges
+; the falling edge even when autopush just delivered a complete word.
 .program swd
 .side_set 1
+header:
+    out pindirs, 1    side 0
+    out x, 15         side 0
+    out y, 16         side 0
 .wrap_target
-    pull block        side 0
-    out x, 32         side 0
-    pull block        side 0
-bitloop:
     out pins, 1       side 0 [1]
+    jmp y-- more      side 1
     in pins, 1        side 1
-    jmp x-- bitloop   side 1
+    jmp !x flush      side 0
+    out null, 32      side 0
+flush:
     push block        side 0
+    jmp header        side 0
+more:
+    in pins, 1        side 1
 .wrap
 
 ; Automatic pull every 16 symbols and push every 16 TDO bits. The header

@@ -17,7 +17,7 @@
 | GP5 | 7 | JTAG TDO |
 | GP6 | 9 | 可选 nRESET，开漏，目标侧上拉 |
 
-SWD 只需 GP3、GP4 和 GND。PIO0 SM0 执行 SWD 与四线 JTAG，支持 Arm、RISC-V JTAG 和 Raw JTAG。两种接口均可请求 100 kHz、500 kHz 或 1 至 12 MHz 的整数档。JTAG 另有 15、20、25、30 MHz 四档。每位用四个 PIO 周期。JTAG 每 16 位自动收发一组，使用 FIFO 流水传输。SWD 每组最多 32 位，换向或组间时钟可停低。档位代表引脚时钟。Raw JTAG 每拍发送两位 TMS/TDI 并返回一位 TDO，USB 带宽和命令往返都会限制端到端吞吐量。计时基于 1 µs 硬件计时器，协议周期数由微秒换算。
+SWD 只需 GP3、GP4 和 GND。PIO0 SM0 执行 SWD 与四线 JTAG，支持 Arm、RISC-V JTAG 和 Raw JTAG。两种接口均可请求 100 kHz、500 kHz、1 至 12 MHz 的整数档以及 15、20、25、30 MHz。每位用四个 PIO 周期。JTAG 每 16 位自动收发一组，使用 FIFO 流水传输。SWD 每组最多 64 位，由 PIO 控制 SWDIO 方向，换向或组间时钟可停低。档位代表引脚时钟。Raw JTAG 每拍发送两位 TMS/TDI 并返回一位 TDO，USB 带宽和命令往返都会限制端到端吞吐量。计时基于 1 µs 硬件计时器，协议周期数由微秒换算。
 
 CDC 默认 115200 8N1，打开 DTR 接收目标日志。UART 使用前台轮询，长时间扫描可能丢字节，无硬件流控。暂未启用 cJTAG、WCH、SPI、GPIO 隧道和硬件定时采样。
 
@@ -49,7 +49,9 @@ cmake --build firmware/build/pico2
 
 在 RP2350 上用独立的 PIO1 以 150 MS/s 采样 GP4。测量程序从 SRAM 执行。10 MHz 和 12 MHz 档分别测得 32,704 个 JTAG 上升沿，首末沿间隔分别为 490,545 和 408,787 个采样周期。通过 GP2 输入路径回采 TDI，两个档位均为零误码。SWD 输出 32 位时，首末沿间隔分别为 465 和 387 个采样周期。该测试与发波共用系统时钟，不能验证外部目标响应。
 
-JTAG 在 TCK 上升后一个 PIO 周期采样。20、25、30 MHz 档对 GP5 旁路 PIO 输入同步器，依赖 TDO 与 TCK 的同步时序。短接回环通过只表明当前板卡与连线在测试条件下能正确传输。外部目标的输出延迟、布线和负载会影响最高可靠频率。
+SWD 板内测试在 10、12、15、20、25、30 MHz 各进行 32,768 次模拟读取和 32 位输出回采，均无错误。另测了 1 至 64 位序列、错误奇偶校验、WAIT 和 FAULT。SRAM 测试程序在接收阶段将 GP3 输出切到 PIO1 生成应答，由 PIO0 采样并检查方向状态。两者共用系统时钟，未验证外部目标的总线交接和 DPIDR 读取。
+
+SWD 和 JTAG 均在时钟上升后一个 PIO 周期采样。20、25、30 MHz 档对相应输入（GP3 SWDIO 或 GP5 TDO）旁路 PIO 输入同步器，要求数据满足同步采样时序。短接回环通过只表明当前板卡与连线在测试条件下能正确传输。外部目标的输出延迟、布线和负载会影响最高可靠频率。
 
 验证外部回环时，断开目标，短接 GP2 和 GP5，执行以下命令。测试覆盖 18 个时钟档位，每档 16 种长度，逐位比较 TDI 与 TDO。连接目标前移除短接线。
 
@@ -63,5 +65,5 @@ python3 firmware/tests/pico2_usb_smoke.py --loopback
 
 ```sh
 python3 firmware/tests/pico2_usb_smoke.py --wave jtag --mhz 30
-python3 firmware/tests/pico2_usb_smoke.py --wave swd --mhz 10
+python3 firmware/tests/pico2_usb_smoke.py --wave swd --mhz 30
 ```
