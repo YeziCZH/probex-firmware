@@ -1068,6 +1068,24 @@ probex_status_t riscv_dtm_rvswd_data1_stream(uint8_t *read_data, const uint8_t *
 #endif
 }
 
+#if PROBEX_ENABLE_WCH && defined(PROBEX_WCH_PIO)
+probex_status_t riscv_dtm_rvswd_repeat(uint8_t address, uint16_t count, const uint8_t *write,
+                                        uint8_t *read, uint16_t *done)
+{
+    if (!done) return PROBER_STATUS_INVALID_ARGUMENT;
+    *done = 0;
+    if (debug_transport_get_status().type != DEBUG_TRANSPORT_WCH_RVSWD || g_dtm_rtt_dmi_bound)
+        return PROBER_STATUS_INVALID_STATE;
+    probex_status_t status = dtm_discover_dtm();
+    if (status != PROBER_STATUS_OK) return status;
+    wch_rvswd_batch_t batch = {.write = write, .read = read, .words = count};
+    status = wch_rvswd_batch(address, &batch);
+    g_dtm_activity_epoch += batch.frames;
+    *done = (uint16_t)batch.completed;
+    return status;
+}
+#endif
+
 PROBER_DEBUG_RAMFUNC
 PROBER_FUNCTION_OPTIMIZE_O3
 probex_status_t riscv_dtm_direct_data0_stream(uint8_t *read_data, const uint8_t *write_data, size_t words, bool batch,
@@ -1081,6 +1099,17 @@ probex_status_t riscv_dtm_direct_data0_stream(uint8_t *read_data, const uint8_t 
     if (!debug_transport_is_direct_dmi(transport.type) || !g_dtm.info.discovered)
         return PROBER_STATUS_INVALID_STATE;
 
+#if PROBEX_ENABLE_WCH && defined(PROBEX_WCH_PIO)
+    if (transport.type == DEBUG_TRANSPORT_WCH_RVSWD && poll_limit && abstractcs && words) {
+        wch_rvswd_batch_t job = {
+            .write = write_data, .read = read_data, .words = words, .abstractcs = abstractcs,
+            .busy_mask = busy_mask, .error_mask = error_mask, .poll_limit = poll_limit,
+        };
+        status = wch_rvswd_batch(RISCV_DMI_DATA0, &job);
+        g_dtm_activity_epoch += job.frames;
+        return status;
+    }
+#endif
 #if PROBEX_ENABLE_WCH && defined(PROBEX_WCH_PACKED_RVSWD)
     const bool sdi = transport.type == DEBUG_TRANSPORT_WCH_SDI;
     if (words > SIZE_MAX / 4U || (!sdi && transport.type != DEBUG_TRANSPORT_WCH_RVSWD)) {

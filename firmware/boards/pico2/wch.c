@@ -2,6 +2,7 @@
 #include "board_hal.h"
 #include "fgpio/fgpio_sdi.h"
 #include "scan.pio.h"
+#include "probex_pal.h"
 #include "rvswd_pack.h"
 #include "scan_fifo.h"
 #include "wch_rvswd.h"
@@ -13,6 +14,13 @@ static unsigned offset;
 static volatile uint32_t rate;
 static rv_encoder_t encoder;
 static unsigned rv_timeout_us;
+static probex_usb_reset_guard_t rv_guard;
+static uint32_t rv_read_body[2][6];
+
+static inline bool rv_cancelled(void)
+{
+    return !rate || *rv_guard.requested || *rv_guard.rx_overflow || probex_pal_usb_link_event_pending();
+}
 
 void pico2_wch_disconnect(void)
 {
@@ -162,6 +170,9 @@ probex_status_t probex_wch_rvswd_start(uint32_t hz, bool narrow_reply)
     probex_status_t status = start(hz, false);
     if (status == PROBER_STATUS_OK) {
         rv_prepare(&encoder, hz, narrow_reply);
+        rv_guard = probex_usb_bind_reset_guard();
+        for (unsigned early = 0; early < 2; ++early)
+            rv_body(&encoder, false, 0, early, rv_read_body[early]);
         rv_timeout_us = ticks_us(100, hz) + 100;
         pio_sm_set_enabled(pio2, SM, true);
     }
@@ -175,28 +186,51 @@ void probex_wch_rvswd_stop(void)
 
 // A completed frame has consumed the STOP descriptor, leaving the four
 // TX slots free. Start the header before expanding this frame's payload.
-probex_status_t __not_in_flash_func(probex_wch_rvswd_pio_short)(
+static inline __attribute__((always_inline)) probex_status_t rv_frame(
     uint8_t header, uint32_t data, bool early, wch_rvswd_capture_t *capture)
 {
-    if (!rate || loaded != &wch_rvswd_program) return PROBER_STATUS_NOT_CONFIGURED;
-    if (probex_usb_protocol_reset_pending()) return PROBER_STATUS_CANCELLED;
+    // At 30 MHz a USB interrupt can starve the FIFO between payload
+    // words. Mask only while feeding this frame, never during ACK wait.
+    const bool protect = rate == 30000000u;
+    uint32_t irq = protect ? save_and_disable_interrupts() : 0;
+    if (rv_cancelled()) {
+        if (protect) restore_interrupts(irq);
+        return PROBER_STATUS_CANCELLED;
+    }
     bool write = header & 1u;
     uint32_t first = encoder.header[header];
     pio_sm_put(pio2, SM, first);
     pio_sm_put(pio2, SM, rv_turnaround(&encoder, first));
     pio_sm_put(pio2, SM, rv_prefix(&encoder, write, early));
 
-    uint32_t body[6];
-    rv_body(&encoder, write, data, early, body);
+    uint32_t tx[6];
+    if (write) rv_body(&encoder, true, data, early, tx);
+    const uint32_t *body = write ? tx : rv_read_body[early];
+    pio_sm_put(pio2, SM, body[0]);
     uint32_t deadline = time_us_32() + rv_timeout_us;
-    unsigned sent = 0;
-    // RX holds both words. Wait for the final push before reading either.
-    while (pio_sm_get_rx_fifo_level(pio2, SM) < 2) {
-        if (sent < 6 && !pio_sm_is_tx_fifo_full(pio2, SM)) {
-            pio_sm_put(pio2, SM, body[sent++]);
-            continue;
+    // Keep all four FIFO slots occupied. The STOP push confirms that
+    // every TX word has been consumed before the following frame starts.
+    for (unsigned sent = 1; sent < 6; ++sent) {
+        while (pio_sm_is_tx_fifo_full(pio2, SM)) {
+            if (rv_cancelled()) {
+                if (protect) restore_interrupts(irq);
+                return PROBER_STATUS_CANCELLED;
+            }
+            if ((int32_t)(time_us_32() - deadline) >= 0) {
+                if (protect) restore_interrupts(irq);
+                probex_board_debug_pins_release();
+                return PROBER_STATUS_TIMEOUT;
+            }
         }
-        if (!rate || probex_usb_protocol_reset_pending()) return PROBER_STATUS_CANCELLED;
+        pio_sm_put(pio2, SM, body[sent]);
+    }
+    if (protect) restore_interrupts(irq);
+
+    // STOP produces the second word. Poll in short groups so timer
+    // reads do not dominate the gap between frames.
+    while (pio_sm_get_rx_fifo_level(pio2, SM) < 2) {
+        if (rv_cancelled()) return PROBER_STATUS_CANCELLED;
+        if (pio_sm_get_rx_fifo_level(pio2, SM) >= 2) break;
         if ((int32_t)(time_us_32() - deadline) >= 0) {
             probex_board_debug_pins_release();
             return PROBER_STATUS_TIMEOUT;
@@ -206,7 +240,57 @@ probex_status_t __not_in_flash_func(probex_wch_rvswd_pio_short)(
     uint32_t low = pio_sm_get(pio2, SM);
     capture->payload = (high << 14) | (low >> 7);
     capture->tail = (low >> 3 & 15u) << 4;
-    return rate && !probex_usb_protocol_reset_pending() ? PROBER_STATUS_OK : PROBER_STATUS_CANCELLED;
+    return rv_cancelled() ? PROBER_STATUS_CANCELLED : PROBER_STATUS_OK;
+}
+
+probex_status_t __not_in_flash_func(probex_wch_rvswd_pio_short)(
+    uint8_t header, uint32_t data, bool early, wch_rvswd_capture_t *capture)
+{
+    if (!rate || loaded != &wch_rvswd_program) return PROBER_STATUS_NOT_CONFIGURED;
+    return rv_frame(header, data, early, capture);
+}
+
+probex_status_t __not_in_flash_func(probex_wch_rvswd_pio_batch)(
+    uint8_t header, bool early, bool pullup, wch_rvswd_batch_t *batch)
+{
+    if (!rate || loaded != &wch_rvswd_program) return PROBER_STATUS_NOT_CONFIGURED;
+    const uint8_t *write = batch->write;
+    uint8_t *read = batch->read;
+    const size_t count = batch->words;
+    unsigned poll = 0;
+    uint32_t value = 0;
+    // Keep the next request local until the previous ACK and parity are
+    // known. A BUSY status may only repeat ABSTRACTCS, never DATA0.
+    for (size_t i = 0; i < count;) {
+        bool sending = write && !poll;
+        uint32_t data = sending ? probex_load_le32(write + 4*i) : 0;
+        wch_rvswd_capture_t reply;
+        ++batch->frames;
+        probex_status_t status = rv_frame(poll ? WCH_RVSWD_DMI_ABSTRACTCS << 1 : header,
+                                          data, early, &reply);
+        if (status != PROBER_STATUS_OK) return status;
+        status = wch_rvswd_short_status(&reply, sending, pullup);
+        if (status != PROBER_STATUS_OK) return status;
+        if (poll) {
+            *batch->abstractcs = reply.payload;
+            if (reply.payload & batch->busy_mask) {
+                if (poll == batch->poll_limit) return PROBER_STATUS_TIMEOUT;
+                ++poll;
+                continue;
+            }
+            if (reply.payload & batch->error_mask) return PROBER_STATUS_OK;
+            poll = 0;
+        } else {
+            value = reply.payload;
+            if (batch->abstractcs) {
+                poll = 1;
+                continue;
+            }
+        }
+        if (read) probex_store_le32(read + 4*i, value);
+        batch->completed = ++i;
+    }
+    return PROBER_STATUS_OK;
 }
 
 // Let the common layer issue checked DATA0, DATA1 and ABSTRACTCS frames.

@@ -1034,6 +1034,36 @@ static probex_status_t handle_fence_i(const tunnel_frame_t *request, tunnel_repl
 }
 
 
+#if PROBEX_ENABLE_WCH && defined(PROBEX_WCH_PIO)
+static probex_status_t handle_rvswd_batch(const tunnel_frame_t *request, tunnel_reply_t *reply,
+                                           uint16_t limit, debug_transport_type_t type)
+{
+    const uint8_t op = request->opcode;
+    if (type != DEBUG_TRANSPORT_WCH_RVSWD)
+        return trv_reply_status(reply, op, PROBER_STATUS_UNSUPPORTED_OPCODE);
+    if (request->body_length < 4U)
+        return trv_reply_status(reply, op, PROBER_STATUS_LENGTH_MISMATCH);
+    const uint8_t *body = request->body;
+    const unsigned count = probex_load_le16(body + 2);
+    const bool write = body[1] == 1U;
+    if (body[0] >= 128U || body[1] > 1U || !count || count > (PROBER_MAX_WIRE_PAYLOAD - 4U) / 4U)
+        return trv_reply_status(reply, op, PROBER_STATUS_INVALID_ARGUMENT);
+    if (request->body_length != 4U + (write ? 4U * count : 0U))
+        return trv_reply_status(reply, op, PROBER_STATUS_LENGTH_MISMATCH);
+    if (limit < 2U + (write ? 0U : 4U * count))
+        return trv_reply_status(reply, op, PROBER_STATUS_OVERFLOW);
+
+    uint16_t done = 0;
+    probex_status_t status = riscv_dtm_rvswd_repeat(body[0], count, write ? body + 4 : NULL,
+                                                   write ? NULL : reply->body + 2, &done);
+    if (write) riscv_debug_invalidate();
+    trv_reply_status(reply, op, status);
+    probex_store_le16(reply->body, done);
+    reply->body_length = 2U + (write ? 0U : 4U * done);
+    return status;
+}
+#endif
+
 static bool direct_dmi_opcode_supported(debug_transport_type_t type, uint8_t opcode)
 {
     switch (opcode) {
@@ -1041,6 +1071,10 @@ static bool direct_dmi_opcode_supported(debug_transport_type_t type, uint8_t opc
     case RISCV_DEBUG_OP_DMI_READ:
     case RISCV_DEBUG_OP_DMI_WRITE:
         return true;
+#if PROBEX_ENABLE_WCH && defined(PROBEX_WCH_PIO)
+    case RISCV_DEBUG_OP_RVSWD_BATCH:
+        return type == DEBUG_TRANSPORT_WCH_RVSWD;
+#endif
     case RISCV_DEBUG_OP_GET_DM_INFO:
     case RISCV_DEBUG_OP_SELECT_HART:
     case RISCV_DEBUG_OP_GET_HART_STATUS:
@@ -1157,6 +1191,10 @@ probex_status_t tunnel_riscv_debug_handle(probex_session_t *session, const tunne
         return handle_dtm_hard_reset(request, reply);
     case RISCV_DEBUG_OP_VERIFY_TARGET_PRESENCE:
         return handle_verify_target_presence(request, reply);
+#if PROBEX_ENABLE_WCH && defined(PROBEX_WCH_PIO)
+    case RISCV_DEBUG_OP_RVSWD_BATCH:
+        return handle_rvswd_batch(request, reply, response_limit, transport.type);
+#endif
     case RISCV_DEBUG_OP_DMI_READ:
         return handle_dmi_read(request, reply);
     case RISCV_DEBUG_OP_DMI_WRITE:

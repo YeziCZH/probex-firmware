@@ -16,6 +16,13 @@
 #include "probex_protocol.h"
 #include "debug_transport_stream.h"
 
+#if PROBEX_ENABLE_WCH && defined(PROBEX_WCH_PIO)
+/** Repeat one RVSWD register access, stopping at the first failed response.
+ * Supply one data buffer and a destination for the confirmed word count. */
+probex_status_t riscv_dtm_rvswd_repeat(uint8_t address, uint16_t count, const uint8_t *write,
+                                        uint8_t *read, uint16_t *done);
+#endif
+
 #define RISCV_DTM_DMI_RESPONSE_SUCCESS  0U
 #define RISCV_DTM_DMI_RESPONSE_RESERVED 1U
 #define RISCV_DTM_DMI_RESPONSE_FAILED   2U

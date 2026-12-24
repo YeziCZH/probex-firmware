@@ -80,6 +80,8 @@
  * [item status, value LE64]. Value is zero for writes and failed reads. */
 #define RISCV_DEBUG_OP_CSR_BATCH 0x39U
 #define RISCV_DEBUG_CSR_BATCH_MAX 16U
+/* Pico 2 RVSWD fixed-register batch. See ports/rp2350/README.md. */
+#define RISCV_DEBUG_OP_RVSWD_BATCH 0x3FU
 #define RISCV_DEBUG_OP_WAIT_STOP_SNAPSHOT 0x3EU /* Capability bit 63. */
 #define RISCV_DEBUG_OP_DM_WALK 0x3DU /* Capability bit 62. */
 #define RISCV_DEBUG_OP_STOP_SNAPSHOT 0x3CU /* Capability bit 61. */
