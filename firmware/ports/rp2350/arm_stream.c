@@ -16,7 +16,9 @@ typedef struct {
     uint32_t records[batch][2];
 } block_t;
 
-static block_t blocks[2][4];
+/* At 5 us each 256-group slot covers 1.28 ms of USB backpressure. */
+enum { queue_depth = 16 };
+static block_t blocks[queue_depth][4];
 static unsigned lanes, interval;
 static uint8_t requests[4], selection;
 static bool jtag, bypass;
@@ -187,8 +189,8 @@ static probex_status_t take(void *ctx, struct probex_vendor_tx_slot *slot, tunne
     const bool done = !atomic_load(&running);
     const unsigned i = atomic_load(&consumed);
     if (i != atomic_load(&published)) {
-        reply->body_length = selection ? encode_vector(reply->body, blocks[i & 1])
-                                       : encode(reply->body, blocks[i & 1]);
+        reply->body_length = selection ? encode_vector(reply->body, blocks[i % queue_depth])
+                                       : encode(reply->body, blocks[i % queue_depth]);
         atomic_store(&consumed, i + 1);
     } else if (done) {
         arm_worker_release();
@@ -279,8 +281,8 @@ void __attribute__((noinline)) arm_stream_run(void)
     for (unsigned first = 0; first < count; first += batch) {
         /* The first post completes the preceding block. Never wait for USB
          * or overwrite an unconsumed block, even during host stalls. */
-        const bool save = out - atomic_load(&consumed) < 2;
-        block_t *b = blocks[out & 1];
+        const bool save = out - atomic_load(&consumed) < queue_depth;
+        block_t *b = blocks[out % queue_depth];
         if (save)
             b->first = first;
         else

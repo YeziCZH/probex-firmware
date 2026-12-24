@@ -144,7 +144,7 @@ the terminal frame or session reset. Check terminal status before using data.
 
 Core 1 issues posted reads on a 1500-cycle grid. Its private 150 MHz SysTick
 timestamps the software issue point, not the external clock edge. Core 0
-copies ready blocks into USB TX slots. If both SRAM blocks are occupied,
+copies ready blocks into USB TX slots. If all 16 SRAM slots are occupied,
 sampling continues and discards a complete block, preserving sample indices.
 
 Successful stream bodies excluding opcode and status are distinguished by length.
