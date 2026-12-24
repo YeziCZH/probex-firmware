@@ -33,7 +33,7 @@ These measurements use reference hardware and report USB payload throughput. Res
 | **Raw Bitstream Scan** | 30 MHz | **3.48 MB/s** (4-wire JTAG) · **1.06 MB/s** (2-wire cJTAG) | High-speed FPGA bitstream loading and raw TAP scanning |
 | **Arm SRAM & SEGGER RTT** | 30 MHz | SWD **2.32 / 2.31 MB/s** · JTAG **2.00 / 1.99 MB/s** | SWD SEGGER RTT reaches **2.01 / 1.96 MB/s** (Up/Down) |
 | **Pico 2 · USB FS · SRAM read / write** | 30 MHz | SWD **1.069 / 0.881 MB/s** · JTAG **1.069 / 0.880 MB/s** | STM32F103ZET6, two queued 4 KiB requests, including USB |
-| **Pico 2 · USB FS · Mixed-region sampling** | 30 MHz | SWD **38.03 ksets/s** · JTAG **44.63 ksets/s** | Four consecutive words plus one separate word, 20 B uncompressed. No lost sets or skipped periods in 5 s |
+| **Pico 2 · USB FS · Periodic sampling** | 30 MHz | SWD **200 kSa/s** · JTAG **250 kSa/s** | One 32-bit variable, nearly 6 million samples per run with zero loss |
 | **RISC-V Memory & SEGGER RTT** | 30 MHz | 4-wire JTAG **1.85 / 1.82 MB/s** · cJTAG **627 / 628 kB/s** | 4-wire JTAG SEGGER RTT reaches **1.47 / 1.49 MB/s** (Up/Down) |
 | **WCH QingKe Debug** | 24 MHz / 10 MHz | RVSWD **700.6 kB/s** (CH32X315) · SDI **76.6 kB/s** | Supports live in-session SDI → RVSWD switch |
 | **16-register snapshots** | 30 MHz | Arm SWD **518 µs** · Arm JTAG **517 µs** · RISC-V JTAG **584–632 µs** | Arm results are median times for one batch of Cortex-M R0–R15 reads on akaLink Lite |

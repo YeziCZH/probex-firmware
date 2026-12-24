@@ -33,7 +33,7 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 | **原始位流扫描（Raw Bitstream Scan）** | 30 MHz | **3.48 MB/s**（4 线 JTAG）· **1.06 MB/s**（2 线 cJTAG） | 适合 FPGA 比特流下载与高速链路扫描 |
 | **Arm SRAM 读写与 RTT** | 30 MHz | SWD **2.32 / 2.31 MB/s** · JTAG **2.00 / 1.99 MB/s** | SWD SEGGER RTT 达 **2.01 / 1.96 MB/s**（上/下行） |
 | **Pico 2 · USB FS · SRAM 读 / 写** | 30 MHz | SWD **1.069 / 0.881 MB/s** · JTAG **1.069 / 0.880 MB/s** | STM32F103ZET6，4 KiB，双请求队列，含 USB 往返 |
-| **Pico 2 · USB FS · 混合区域采样** | 30 MHz | SWD **38.03 千组/秒** · JTAG **44.63 千组/秒** | 每组 4 个连续字和 1 个独立字，20 B，无压缩，5 秒内零丢组、零漏周期 |
+| **Pico 2 · USB FS · 定时采样** | 30 MHz | SWD **200 kSa/s** · JTAG **250 kSa/s** | 单个 32 位变量，每档近 600 万点，零丢样 |
 | **RISC-V 内存与 RTT** | 30 MHz | 4 线 JTAG **1.85 / 1.82 MB/s** · cJTAG **627 / 628 kB/s** | 4 线 JTAG SEGGER RTT 达 **1.47 / 1.49 MB/s**（上/下行） |
 | **WCH QingKe 调试** | 24 MHz / 10 MHz | RVSWD **700.6 kB/s**（CH32X315）· SDI **76.6 kB/s** | 支持同会话 SDI → RVSWD 切换 |
 | **16 寄存器批量快照** | 30 MHz | Arm SWD **518 µs** · Arm JTAG **517 µs** · RISC-V JTAG **584–632 µs** | Arm 数据为 akaLink Lite 单批读取 Cortex-M R0–R15 的中位耗时 |
