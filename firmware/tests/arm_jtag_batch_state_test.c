@@ -110,6 +110,11 @@ static uint64_t simulate_dr(uint64_t request, bool capture)
             s_ctrl &= ~(s_last_ctrl_write & 0xb2U);
         }
     } else if (s_ir == 0x0bU) {
+        if (s_wait_op && operation == s_wait_op && (s_banked || s_batches)) {
+            s_wait_op = 0U;
+            s_ctrl |= 2U;
+            return 1U; /* Discard the incoming scan, keep the posted result. */
+        }
         if (s_banked) {
             if (operation == 2U) {
                 assert((request >> 3U) == 15U);
@@ -119,11 +124,6 @@ static uint64_t simulate_dr(uint64_t request, bool capture)
                 s_next_reply = 0x12340000U + (operation >> 1U);
             }
         } else if (operation == 2U || operation == 3U) {
-            if (s_batches && s_wait_op == operation) {
-                s_wait_op = 0U;
-                s_ctrl |= 2U;
-                return 1U; /* Discard the incoming TAR, keep the posted result. */
-            }
             if (operation == 2U) {
                 s_tar = request >> 3U;
             } else {
@@ -317,7 +317,21 @@ int main(void)
     assert(arm_jtag_core_read(0U, &value, NULL) == PROBER_STATUS_OK && value == 0x12340000U);
     assert(arm_jtag_core_read(8U, &value, NULL) == PROBER_STATUS_OK && value == 0x12340002U);
     assert(s_selector_writes == 1U);
+    /* WAIT discards BD0. Clear STICKYORUN and retry only the read. */
+    s_wait_op = 1U;
+    s_ctrl |= 1U; /* ORUNDETECT */
+    assert(arm_jtag_core_read(0U, &value, &selector) == PROBER_STATUS_OK && value == 0x12340000U);
+    assert(!s_wait_op && s_selector_writes == 2U && (s_ctrl & 3U) == 1U);
+    assert((s_last_ctrl_write & 0xb3U) == 3U);
+    assert(arm_jtag_core_read(8U, &value, NULL) == PROBER_STATUS_OK && value == 0x12340002U);
     assert(arm_jtag_core_end(2U) == PROBER_STATUS_OK && !s_banked);
+    /* STICKYERR takes precedence over a simultaneous overrun. */
+    assert(arm_jtag_core_begin(2U, 0xe000edf0U) == PROBER_STATUS_OK);
+    s_wait_op = 1U;
+    s_ctrl |= 0x20U;
+    assert(arm_jtag_core_read(0U, &value, &selector) == PROBER_STATUS_IO_FAULT);
+    assert(!s_configured && s_selector_writes == 3U && (s_ctrl & 0x22U) == 0x22U);
+    assert(arm_jtag_attach(s_hz, 0U, false, &value) == PROBER_STATUS_OK);
     test_windows();
 
     const uint8_t invalid[] = {32U, 4U, 29U};
@@ -331,7 +345,7 @@ int main(void)
     s_bypass_taps = 2U;
     s_dr_offset = 1U;
     assert(arm_jtag_attach_chain(1000000U, chain, 3U, 1U, true, &value) == PROBER_STATUS_OK);
-    assert(s_reset_requests == 1U && s_standard_selects == 1U && value == 0x0ba00477U);
+    assert(s_reset_requests == 2U && s_standard_selects == 2U && value == 0x0ba00477U);
     assert(arm_jtag_batch_clock_unit() == 529U);
     assert(arm_jtag_timer_begin(2U, 0x080f0000U, false) == PROBER_STATUS_UNAVAILABLE);
     assert(arm_jtag_batch_word(3U, &value, NULL) == PROBER_STATUS_OK && value == 0xc2000052U);
