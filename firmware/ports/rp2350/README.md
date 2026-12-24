@@ -289,3 +289,28 @@ The terminal contains seven u32 fields in order, total groups, discarded
 groups, missed periods, extra JTAG sparse scans after WAIT, N, maximum
 group read ticks excluding the block status check, and requested period.
 Batch boundaries can increase jitter even with no missed periods.
+
+### Encoding 7 for raw periodic region lists
+
+ARM 0x10 accepts a list of 1–16 regions on one MEM-AP, totaling 2–16
+32-bit words. All fields are little-endian. The request body is Hz (u32,
+30000000), AP (u8), first address (u32), group count (u32), encoding (u8,
+7), period in 150 MHz ticks (u16), first length in bytes (u16), then
+zero or more (address u32, length in bytes u16) pairs. Region addresses
+and nonzero lengths must be multiples of four. The minimum requested
+period is 400 ticks per word. Actual sustainable rates depend on layout.
+
+Words are read in request order. Adjacent words share a DRW burst
+within a 1 KiB TAR window, even across adjacent descriptors. Gaps,
+backward jumps, repeated addresses and window crossings reload TAR.
+No padding or gap data is returned. Use memory safe for repeated reads.
+Reads within a group happen sequentially.
+
+For N words per group, G = floor(256/N). The positive group count must
+be a multiple of G and at most 6000000. Data blocks follow encoding 6
+with G raw timestamps and G*N raw values, totaling 8 + 4*G*(N+1) bytes
+including the index and CRC. Terminal counters follow encoding 6.
+
+For example, (0x20008400, 16) followed by (0x20008440, 4) returns
+five words per group. Each block holds 51 timestamps and 255 words.
+The second region starts at output offset 16 within each group.

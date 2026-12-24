@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
 #include "tunnel_arm_protocol.h"
-enum { ARM_STREAM_SPARSE_RAW = 6 };
+enum { ARM_STREAM_SPARSE_RAW = 6, ARM_STREAM_REGIONS_RAW = 7 };
 
 void arm_worker_init(void);
 bool arm_worker_abort(void);
@@ -19,4 +19,4 @@ void pico2_sample_stop(void);
 void pico2_wait_stats(uint8_t *dst);
 
 bool pico2_sparse_read(bool jtag, bool bypass, const uint32_t *addresses, unsigned words,
-                       uint32_t *data, bool primed, unsigned *retries);
+                       unsigned sequential, uint32_t *data, bool primed, unsigned *retries);

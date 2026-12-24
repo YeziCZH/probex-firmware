@@ -62,7 +62,7 @@ static uint32_t count, dropped, missed;
 static uint8_t ap;
 enum { grid_adaptive = 4, grid_raw = 5 };
 static uint32_t addresses[16];
-static unsigned groups_per_block, retries, max_read;
+static unsigned groups_per_block, retries, max_read, sequential;
 static uint8_t encoding;
 static probex_status_t result, abort_reason;
 static const probex_stream_ops_t ops;
@@ -77,7 +77,7 @@ enum { burst = 5, max_grid_body = 1031 + 1030 };
 
 static bool burst_enabled(void)
 {
-    if (encoding == ARM_STREAM_SPARSE_RAW)
+    if (encoding >= ARM_STREAM_SPARSE_RAW)
         return interval <= lanes * 900;
     return encoding >= grid_adaptive && interval <= 600;
 }
@@ -305,14 +305,15 @@ static unsigned encode_vector(uint8_t *dst, block_t *b)
 
 static unsigned encode_block(uint8_t *dst, block_t *b)
 {
-    if (encoding != ARM_STREAM_SPARSE_RAW)
+    if (encoding < ARM_STREAM_SPARSE_RAW)
         return selection ? encode_vector(dst, b) : encode(dst, b);
 
     /* Raw little-endian ticks and values, in the requested address order. */
     probex_store_le32(dst, b->first);
     memcpy(dst + 4, b->sparse.ticks, groups_per_block * 4);
-    memcpy(dst + 4 + groups_per_block * 4, b->sparse.values, batch * 4);
-    unsigned pos = 4 + (groups_per_block + batch) * 4;
+    unsigned words = groups_per_block * lanes;
+    memcpy(dst + 4 + groups_per_block * 4, b->sparse.values, words * 4);
+    unsigned pos = 4 + (groups_per_block + words) * 4;
     probex_store_le32(dst + pos, stream_crc(dst, pos));
     return pos + 4;
 }
@@ -346,7 +347,7 @@ static probex_status_t take(void *ctx, struct probex_vendor_tx_slot *slot, tunne
         probex_store_le32(reply->body + 8, missed);
         reply->body_length = 12;
         if (encoding >= 3) {
-            if (encoding == ARM_STREAM_SPARSE_RAW) {
+            if (encoding >= ARM_STREAM_SPARSE_RAW) {
                 probex_store_le32(reply->body + 12, retries);
                 probex_store_le32(reply->body + 16, lanes);
                 probex_store_le32(reply->body + 20, max_read);
@@ -383,23 +384,54 @@ bool arm_stream_register(void)
 
 void arm_stream_unregister(void) { probex_stream_unregister(&ops, NULL); }
 
+/* Region widths are bytes. Preserve order, including repeated addresses.
+ * MEM-AP guarantees auto-increment within a 1 KiB window only. */
+static probex_status_t plan_regions(const uint8_t *p, unsigned length)
+{
+    if (length < 18 || length % 6 || length > 108)
+        return PROBER_STATUS_LENGTH_MISMATCH;
+    lanes = 0;
+    for (unsigned offset = 16; offset < length; offset += 6) {
+        uint32_t addr = probex_load_le32(p + (offset == 16 ? 5 : offset - 4));
+        unsigned bytes = probex_load_le16(p + offset);
+        if (!bytes || ((addr | bytes) & 3U) || bytes > (16 - lanes) * 4 ||
+            addr > UINT32_MAX - (bytes - 1))
+            return PROBER_STATUS_INVALID_ARGUMENT;
+        for (unsigned j = 0; j < bytes; j += 4)
+            addresses[lanes++] = addr + j;
+    }
+    if (lanes < 2)
+        return PROBER_STATUS_INVALID_ARGUMENT;
+    for (unsigned i = 1; i < lanes; ++i)
+        if ((addresses[i] & 1023U) && addresses[i] == addresses[i-1] + 4)
+            sequential |= 1U << (i - 1);
+    return PROBER_STATUS_OK;
+}
+
 static probex_status_t sparse_begin(const probex_session_t *session, const uint8_t *p, unsigned length)
 {
-    if (length != 20 && length != 28 && length != 44 && length != 76)
-        return PROBER_STATUS_LENGTH_MISMATCH;
-    lanes = (length - 12) / 4;
+    sequential = 0;
+    if (encoding == ARM_STREAM_REGIONS_RAW) {
+        probex_status_t status = plan_regions(p, length);
+        if (status != PROBER_STATUS_OK)
+            return status;
+    } else {
+        if (length != 20 && length != 28 && length != 44 && length != 76)
+            return PROBER_STATUS_LENGTH_MISMATCH;
+        lanes = (length - 12) / 4;
+        addresses[0] = probex_load_le32(p + 5);
+        for (unsigned i = 1; i < lanes; ++i) {
+            addresses[i] = probex_load_le32(p + 12 + i * 4);
+            if (addresses[i] & 3U)
+                return PROBER_STATUS_INVALID_ARGUMENT;
+        }
+    }
     groups_per_block = batch / lanes;
     interval = probex_load_le16(p + 14);
     if (count % groups_per_block || interval < lanes * 400U)
         return PROBER_STATUS_INVALID_ARGUMENT;
-    if (tunnel_response_limit(session) < 8 + (groups_per_block + batch) * 4)
+    if (tunnel_response_limit(session) < 8 + groups_per_block * (lanes + 1) * 4)
         return PROBER_STATUS_OVERFLOW;
-    addresses[0] = probex_load_le32(p + 5);
-    for (unsigned i = 1; i < lanes; ++i) {
-        addresses[i] = probex_load_le32(p + 12 + i * 4);
-        if (addresses[i] & 3U)
-            return PROBER_STATUS_INVALID_ARGUMENT;
-    }
 
     queue_depth = 64;
     selection = 0;
@@ -411,8 +443,33 @@ static probex_status_t sparse_begin(const probex_session_t *session, const uint8
             (void)stream_orun(true);
         return PROBER_STATUS_UNAVAILABLE;
     }
-    probex_status_t status = jtag ? arm_jtag_timer_begin(ap, addresses[0], false)
-                                  : arm_dap_sample_begin(30000000, ap, addresses[0]);
+    probex_status_t status;
+    if (jtag) {
+        status = arm_jtag_timer_begin(ap, addresses[0], false);
+        if (status == PROBER_STATUS_OK && sequential) {
+            /* The fixed-address lease leaves CSW.AddrInc disabled.
+             * Preserve protection bits and verify single-word increment. */
+            uint32_t csw = 0;
+            bool ok = arm_jtag_exchange(3, &csw) == ARM_JTAG_REPLY_OK;
+            csw = (csw & ~0x37U) | 0x12U;
+            if (!ok || arm_jtag_exchange(1, &csw) != ARM_JTAG_REPLY_OK ||
+                arm_jtag_exchange(3, &csw) != ARM_JTAG_REPLY_OK || (csw & 0x37U) != 0x12U) {
+                (void)arm_jtag_sample_end(ap);
+                status = PROBER_STATUS_IO_FAULT;
+            }
+        }
+    } else if (sequential) {
+        uint8_t ack;
+        uint32_t start = addresses[0];
+        arm_dap_close_batch();
+        status = arm_dap_prepare_read_batch(30000000, ap);
+        if (status == PROBER_STATUS_OK)
+            status = arm_dap_batch_word(5, &start, &ack);
+        if (status != PROBER_STATUS_OK)
+            arm_dap_close_batch();
+    } else {
+        status = arm_dap_sample_begin(30000000, ap, addresses[0]);
+    }
     if (status != PROBER_STATUS_OK) {
         if (restore_orun)
             (void)stream_orun(true);
@@ -434,7 +491,7 @@ probex_status_t arm_stream_begin(const probex_session_t *session, const uint8_t 
     if (!count || count > 6000000 || (p[5] & 3) ||
         probex_load_le32(p) != 30000000 || probex_pal_cycles_hz() != 150000000)
         return PROBER_STATUS_INVALID_ARGUMENT;
-    if (encoding == ARM_STREAM_SPARSE_RAW)
+    if (encoding == ARM_STREAM_SPARSE_RAW || encoding == ARM_STREAM_REGIONS_RAW)
         return sparse_begin(session, p, length);
     if (!vector && length != 14)
         return PROBER_STATUS_LENGTH_MISMATCH;
@@ -486,7 +543,7 @@ probex_status_t arm_stream_begin(const probex_session_t *session, const uint8_t 
 }
 
 /* One scope for the entire list. Retire the final TAR and check
- * sticky status before publishing each 256-word block to core 0. */
+ * sticky status before publishing each complete block to core 0. */
 static void run_sparse(void)
 {
     unsigned deadline = systick_hw->cvr - interval;
@@ -523,7 +580,7 @@ static void run_sparse(void)
                 if (result != PROBER_STATUS_OK)
                     return;
             }
-            if (!pico2_sparse_read(jtag, bypass, addresses, lanes, data, !i, &retries)) {
+            if (!pico2_sparse_read(jtag, bypass, addresses, lanes, sequential, data, !i, &retries)) {
                 result = PROBER_STATUS_IO_FAULT;
                 return;
             }
@@ -553,7 +610,7 @@ void __attribute__((noinline)) arm_stream_run(void)
     probex_status_t end;
     dropped = missed = 0;
     result = PROBER_STATUS_OK;
-    if (encoding == ARM_STREAM_SPARSE_RAW) {
+    if (encoding >= ARM_STREAM_SPARSE_RAW) {
         run_sparse();
         goto cleanup;
     }
@@ -620,7 +677,7 @@ cleanup:
         result = end;
     if (restore_orun && !stream_orun(true))
         result = PROBER_STATUS_IO_FAULT;
-    if (result == PROBER_STATUS_OK && encoding != ARM_STREAM_SPARSE_RAW)
+    if (result == PROBER_STATUS_OK && encoding < ARM_STREAM_SPARSE_RAW)
         atomic_store(&published, out);
     atomic_store(&running, false);
     __dsb();

@@ -475,15 +475,22 @@ static inline bool sparse_scan(bool bypass, uint64_t request, uint32_t *previous
 }
 
 bool __not_in_flash_func(pico2_sparse_read)(bool jtag, bool bypass, const uint32_t *addresses,
-                                          unsigned words, uint32_t *data, bool primed, unsigned *retries)
+                                          unsigned words, unsigned sequential, uint32_t *data,
+                                          bool primed, unsigned *retries)
 {
-    /* Non-incrementing CSW. TAR starts and finishes on lane zero.
+    /* TAR starts and finishes on lane zero. Bit i means a DRW read
+     * can retire word i while requesting the following word.
      * The caller primes the first JTAG DRW after each status check. */
     if (jtag) {
         if (!primed && !sparse_scan(bypass, 7, NULL, retries))
             return false;
         for (unsigned i = 0; i < words; ++i) {
             unsigned next = i + 1 == words ? 0 : i + 1;
+            if (sequential & (1U << i)) {
+                if (!sparse_scan(bypass, 7, &data[i], retries))
+                    return false;
+                continue;
+            }
             if (!sparse_scan(bypass, ((uint64_t)addresses[next] << 3) | 2U, &data[i], retries) ||
                 (next && !sparse_scan(bypass, 7, NULL, retries)))
                 return false;
@@ -491,16 +498,23 @@ bool __not_in_flash_func(pico2_sparse_read)(bool jtag, bool bypass, const uint32
         return true;
     }
 
-    /* An SWD AP write can discard a posted read. Drain RDBUFF before
-     * changing TAR, and retain the next TAR for the following group. */
+    /* Prime each run once. A further DRW retires the previous word.
+     * A TAR write discards posted data, so drain before each jump. */
+    uint8_t ack;
+    uint32_t dummy = 0;
     for (unsigned i = 0; i < words; ++i) {
-        uint8_t ack;
-        uint32_t dummy = 0;
-        uint32_t next = addresses[i + 1 == words ? 0 : i + 1];
-        if (!exchange(0x0f, &dummy, &ack) || ack != SWD_ACK_OK ||
-            !exchange(0x0e, &data[i], &ack) || ack != SWD_ACK_OK ||
-            !exchange(0x05, &next, &ack) || ack != SWD_ACK_OK)
+        if ((!i || !(sequential & (1U << (i - 1)))) &&
+            (!exchange(0x0f, &dummy, &ack) || ack != SWD_ACK_OK))
             return false;
+        if (sequential & (1U << i)) {
+            if (!exchange(0x0f, &data[i], &ack) || ack != SWD_ACK_OK)
+                return false;
+        } else {
+            uint32_t next = addresses[i + 1 == words ? 0 : i + 1];
+            if (!exchange(0x0e, &data[i], &ack) || ack != SWD_ACK_OK ||
+                !exchange(0x05, &next, &ack) || ack != SWD_ACK_OK)
+                return false;
+        }
     }
     return true;
 }

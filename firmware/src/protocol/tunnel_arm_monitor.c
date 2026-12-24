@@ -65,7 +65,7 @@ probex_status_t tunnel_arm_periodic_dump_handle(const probex_session_t *session,
 #ifdef PROBEX_ARM_WORKER
     if (request->opcode == ARM_OP_SAMPLE_STREAM) {
         unsigned length = request->body_length;
-        if (length != 14U && length != 16U && (length < 20U || request->body[13] != ARM_STREAM_SPARSE_RAW))
+        if (length < 14U)
             return reply_status(reply, request->opcode, PROBER_STATUS_LENGTH_MISMATCH);
         probex_status_t status = arm_monitor_transport(probex_load_le32(request->body));
         if (status == PROBER_STATUS_OK)
