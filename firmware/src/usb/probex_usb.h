@@ -62,6 +62,8 @@ typedef struct {
 void probex_usb_init(uint8_t busid, uintptr_t reg_base);
 /** Notify the service after endpoint DMA drains and CherryUSB receives the bus reset. */
 void probex_usb_on_hw_bus_reset(void);
+/** Notify the service after hardware has discarded an active vendor IN transfer. */
+void probex_usb_vendor_in_aborted(void);
 /** Check an EP0 setup packet before dispatch. SET_CONFIGURATION can require
  * draining non-control DMA, indicated by @p need_quiesce.
  * @param[in] busid CherryUSB bus ID for the control endpoint.

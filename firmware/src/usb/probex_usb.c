@@ -464,6 +464,21 @@ static void invalidate_usb_session(void)
     cdc_uart_bridge_reset();
 }
 
+void probex_usb_vendor_in_aborted(void)
+{
+    /* The port has retired both IN banks, but an aborted reply must
+     * neither count as successful delivery nor trigger a reboot. */
+    if (s_vendor_tx_slot)
+        (void)probex_vendor_tx_slot_release_usb_hw(s_vendor_tx_slot);
+    s_vendor_tx_slot = NULL;
+    s_vendor_tx_busy = false;
+    s_vendor_tx_deadline = 0U;
+    s_vendor_zlp_pending = false;
+    s_vendor_tx_timed_out = false;
+    s_reboot_after_vendor_tx = PROBEX_BOOTLOADER_NONE;
+    s_protocol_reset_requested = true;
+}
+
 void probex_usb_on_hw_bus_reset(void)
 {
     s_usb_session = USB_SESSION_UNCONFIGURED;

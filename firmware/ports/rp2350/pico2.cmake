@@ -14,6 +14,21 @@ if(NOT EXISTS "${usb}/port/rp2040/usb_dc_rp2040.c")
     message(FATAL_ERROR "Set PROBEX_CHERRYUSB_DIR to upstream CherryUSB with the RP device port")
 endif()
 
+# CherryUSB's stock completion routine acknowledges BUFF_STATUS before
+# identifying the completed bank. Intercept only the vendor bits before W1C.
+set(rp_dcd "${usb}/port/rp2040/usb_dc_rp2040.c")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${rp_dcd}")
+file(READ "${rp_dcd}" dcd)
+string(FIND "${dcd}" "usb_hw_clear->buf_status = bit;" ack_position)
+string(FIND "${dcd}" "next_buffer_ptr += 1024" reservation)
+if(ack_position LESS 0 OR reservation LESS 0)
+    message(FATAL_ERROR "Check CherryUSB RP DPRAM layout and buffer completion hook")
+endif()
+string(REPLACE "usb_hw_clear->buf_status = bit;"
+    "if (vendor_buffer_irq(bit)) { remaining_buffers &= ~bit; bit <<= 1u; continue; } usb_hw_clear->buf_status = bit;"
+    dcd "${dcd}")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/rp_dcd.inc" "${dcd}")
+
 set(lite_profile pico2)
 set(lite_profile_id 7)
 execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
