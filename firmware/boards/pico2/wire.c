@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "board_hal.h"
 #include "jtag_gpio.h"
-#include "debug_transport_stream.h"
+#include "scan_dr.h"
 #include "probex_usb.h"
 #include "probex_pal.h"
 #include "scan.pio.h"
-#include "scan_fifo.h"
 #include "swd_wire.h"
 #include <string.h>
 
@@ -339,40 +338,15 @@ bool probex_board_jtag_clock_sample(bool tms, bool tdi, uint32_t half, uint32_t 
     return true;
 }
 
-// Spread sixteen TDI bits into the even positions of a PIO FIFO word.
-static inline uint32_t spread(uint16_t value)
-{
-    uint32_t x = value;
-    x = (x | (x << 8)) & 0x00ff00ffu;
-    x = (x | (x << 4)) & 0x0f0f0f0fu;
-    x = (x | (x << 2)) & 0x33333333u;
-    return (x | (x << 1)) & 0x55555555u;
-}
-
-/* Idle -> Shift-DR, exit on the last payload bit, Update-DR -> Idle.
- * All data and TMS edges fit in three words. Clock up to one more
- * word of zeros inline for targets requiring additional idle. */
 static inline __attribute__((always_inline)) bool scan_dr(unsigned width, uint64_t request, unsigned idle, uint64_t *response)
 {
     if (!jtag_running() || reset_pending()) return false;
     resume_clock();
     unsigned extra = MIN(idle, 64 - (width + 5));
-    unsigned clocks = width + 5 + extra;
-    uint64_t mask = (1ULL << width) - 1;
-    uint64_t bits = (request & mask) << 3;
-    uint32_t exit_tms = 0xau << (2 * (width + 2 - 32));
-    pio_sm_put(pio0, SM, ((clocks - 1) << 16) | (clocks & 15));
-    pio_sm_put(pio0, SM, spread(bits) | 2u);
-    pio_sm_put(pio0, SM, spread(bits >> 16));
-    pio_sm_put(pio0, SM, spread(bits >> 32) | exit_tms);
-    if (clocks > 48) pio_sm_put_blocking(pio0, SM, 0);
-    uint32_t lo = pio_sm_get_blocking(pio0, SM) >> 16;
-    lo |= pio_sm_get_blocking(pio0, SM) & 0xffff0000u;
-    uint32_t hi = pio_sm_get_blocking(pio0, SM) >> (64 - MIN(clocks, 48u));
-    if (clocks > 48) (void)pio_sm_get_blocking(pio0, SM);
+    uint64_t result = fifo_dr(pio0, width, request, width + 5 + extra);
     if (!jtag_running() || reset_pending()) return false;
     if (idle > extra && !jtag_shift(NULL, 0, NULL, idle - extra, rate)) return false;
-    *response = (((uint64_t)hi << 29) | (lo >> 3)) & mask;
+    *response = result;
     return true;
 }
 
@@ -388,10 +362,15 @@ bool __not_in_flash_func(probex_board_jtag_scan_dr_41_idle)(const uint8_t tdi[6]
     return true;
 }
 
+static inline __attribute__((always_inline)) bool scan41(uint64_t request, uint32_t idle, uint64_t *response)
+{
+    return active == JTAG && scan_dr(41, request, idle, response);
+}
+
 static uint64_t __not_in_flash_func(dmi_data)(uint32_t lo, uint32_t hi, uint32_t idle)
 {
     uint64_t response;
-    if (active != JTAG || !scan_dr(41, ((uint64_t)hi << 32) | lo, idle, &response))
+    if (!scan41(((uint64_t)hi << 32) | lo, idle, &response))
         return 0;
     return jtag_dmi_pack_data(response);
 }
@@ -408,24 +387,11 @@ static uint32_t __not_in_flash_func(dmi_status_word)(const uint8_t *data, uint32
     return dmi_status(2u | (value << 2), hi | (value >> 30), idle);
 }
 
-/* The DTM primes the pipeline and drains the final response. Each scan
- * confirms the preceding request. Never post another scan after BUSY. */
 static uint64_t __not_in_flash_func(dmi_burst)(const uint8_t *write, uint8_t *read, size_t count,
     uint32_t high, uint32_t idle, const debug_transport_dmi_stream_t *stream,
     const _Atomic uint32_t *abort_generation, uint32_t epoch)
 {
-    const uint64_t base = ((uint64_t)high << 32) | (write ? 2u : 1u);
-    for (size_t i = 0; i < count; ++i) {
-        uint64_t request = base, response;
-        if (write) request |= (uint64_t)probex_load_le32(write + 4*i) << 2;
-        if (active != JTAG || !debug_transport_dmi_stream_bound_guard_fast_inline(stream) ||
-            (abort_generation && atomic_load(abort_generation) != epoch) ||
-            !scan_dr(41, request, idle, &response))
-            return (4ULL << 32) | i;
-        if (response & 3u) return ((response & 3u) << 32) | i;
-        if (read) probex_store_le32(read + 4*i, (uint32_t)(response >> 2));
-    }
-    return count;
+    return fifo_dmi_burst(scan41, write, read, count, high, idle, stream, abort_generation, epoch);
 }
 
 bool probex_board_jtag_bind_dmi_stream_backend(uint32_t hz, jtag_dmi_stream_backend_t *backend)

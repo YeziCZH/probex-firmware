@@ -4,7 +4,7 @@
 #include "board_hal.h"
 #include "cjtag_gpio.h"
 #include "scan.pio.h"
-#include "scan_fifo.h"
+#include "scan_dr.h"
 
 static unsigned offset;
 static bool initialized;
@@ -212,10 +212,62 @@ static bool shift(const uint8_t *tdi, uint8_t *tdo, size_t bits, bool exit_on_la
     return true;
 }
 
+/* PIO1 expands each logical bit into nTDI, TMS and released TDO.
+ * Invert the payload before packing. Outside Shift-DR, nTDI stays
+ * low as in tap_scan(). Retain its two extra recovery clocks. */
+static inline __attribute__((always_inline)) bool scan41(uint64_t request, uint32_t idle, uint64_t *response)
+{
+    if (!running() || probex_usb_protocol_reset_pending()) return false;
+    unsigned extra = MIN(idle, 16u);
+    uint64_t result = fifo_dr(pio1, 41, ~request, 48 + extra);
+    if (!running() || probex_usb_protocol_reset_pending()) return false;
+    if (idle > extra && !scan(NULL, 0x55555555u, NULL, idle - extra)) return false;
+    *response = result;
+    return true;
+}
+
+static bool __not_in_flash_func(scan41_bytes)(const uint8_t tdi[6], uint8_t tdo[6], uint32_t idle)
+{
+    uint64_t request = 0, response;
+    if (!tdi || !tdo) return false;
+    memcpy(&request, tdi, 6);
+    if (!scan41(request, idle, &response)) return false;
+    memcpy(tdo, &response, 6);
+    return true;
+}
+
+static uint64_t __not_in_flash_func(dmi_data)(uint32_t lo, uint32_t hi, uint32_t idle)
+{
+    uint64_t response;
+    if (!scan41(((uint64_t)hi << 32) | lo, idle, &response))
+        return 0;
+    return jtag_dmi_pack_data(response);
+}
+
+static uint32_t __not_in_flash_func(dmi_status)(uint32_t lo, uint32_t hi, uint32_t idle)
+{
+    uint64_t result = dmi_data(lo, hi, idle);
+    return result ? 4u | (result & 3u) : 0;
+}
+
+static uint32_t __not_in_flash_func(dmi_status_word)(const uint8_t *data, uint32_t hi, uint32_t idle)
+{
+    uint32_t value = probex_load_le32(data);
+    return dmi_status(2u | (value << 2), hi | (value >> 30), idle);
+}
+
+static uint64_t __not_in_flash_func(dmi_burst)(const uint8_t *write, uint8_t *read, size_t count,
+    uint32_t high, uint32_t idle, const debug_transport_dmi_stream_t *stream,
+    const _Atomic uint32_t *abort_generation, uint32_t epoch)
+{
+    return fifo_dmi_burst(scan41, write, read, count, high, idle, stream, abort_generation, epoch);
+}
+
 const jtag_tap_backend_t *cjtag_gpio_tap_backend(void)
 {
     static const jtag_tap_backend_t backend = {
         .reset = cjtag_gpio_reenter, .clock = clock_bit, .shift = shift,
+        .scan_dr_41_idle = scan41_bytes,
     };
     return &backend;
 }
@@ -226,6 +278,10 @@ bool cjtag_gpio_bind_dmi_stream_backend(jtag_dmi_stream_backend_t *backend)
     *backend = (jtag_dmi_stream_backend_t){
         .scan_data = jtag_tap_scan_dr_41_idle,
         .scan_status = jtag_tap_scan_dr_41_idle_status,
+        .scan_data_packed = dmi_data,
+        .scan_status_packed = dmi_status,
+        .scan_status_packed_word = dmi_status_word,
+        .burst = dmi_burst,
     };
     return true;
 }

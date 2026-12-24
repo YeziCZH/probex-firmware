@@ -2133,7 +2133,8 @@ dtm_dmi_stream_read32(uint32_t address, uint8_t *data, size_t word_count, uint32
 #ifdef PROBEX_JTAG_UNALIGNED_BURST
             /* The RP2350 PIO backend stores little-endian bytes directly
              * into the two-byte-aligned tunnel reply. */
-            const bool burst_output_aligned = transport.type == DEBUG_TRANSPORT_JTAG_GPIO;
+            const bool burst_output_aligned = transport.type == DEBUG_TRANSPORT_JTAG_GPIO ||
+                                              transport.type == DEBUG_TRANSPORT_CJTAG_GPIO;
 #endif
 #if defined(PROBEX_JTAG_SBA_DIRECT_TX) || defined(PROBEX_JTAG_FRAME_DMA) || defined(PROBEX_JTAG_UNALIGNED_BURST)
             if (burst_output_aligned && word < word_count && stream.backend.burst != NULL && dtm_rtt_use_dma_burst(word_count)) {
