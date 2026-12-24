@@ -13,6 +13,7 @@ static const probex_board_info_t info = {
     .jtag_max_clock_hz = PROBER_FIRMWARE_JTAG_MAX_HZ,
     .cjtag_max_clock_hz = PROBER_FIRMWARE_CJTAG_MAX_HZ,
     .cjtag_supported = true,
+    .wch_transports_supported = true,
     .cjtag_dmi_41_variable_idle = true,
     .arm_jtag_max_clock_hz = PROBER_FIRMWARE_JTAG_MAX_HZ,
     .swd_max_clock_hz = 30000000,

@@ -12,8 +12,8 @@
 | GP1 / UART0 RX | 2 | TX |
 | GND | 3 | GND |
 | GP2 | 4 | JTAG TDI |
-| GP3 | 5 | SWDIO / JTAG TMS / cJTAG TMSC |
-| GP4 | 6 | SWCLK / JTAG TCK / cJTAG TCKC |
+| GP3 | 5 | SWDIO / JTAG TMS / cJTAG TMSC / WCH SWIO |
+| GP4 | 6 | SWCLK / JTAG TCK / cJTAG TCKC / RVSWD SWCLK |
 | GP5 | 7 | JTAG TDO |
 | GP6 | 9 | 可选 nRESET，开漏，目标侧上拉 |
 
@@ -21,7 +21,12 @@ SWD 只需 GP3、GP4 和 GND。PIO0 SM0 执行 SWD 与四线 JTAG，支持 Arm�
 
 cJTAG OScan1 使用 GP3、GP4 和 GND，GP2 和 GP5 保持高阻。沿用 ProbeX Lite 的长格式激活序列，以约 100 kHz 进入 OScan1。PIO1 SM0 在每个逻辑位依次发送反相 TDI 和 TMS，在第三拍之前释放 GP3 并采样 TDO。TCKC 档位与 JTAG 相同，20 MHz 及以上旁路 GP3 输入同步器。30 MHz 对应连续扫描时 10 Mbit/s 的逻辑位速率。实际目标的 TMSC 驱动与换向时序仍需验证。
 
-CDC 默认 115200 8N1，打开 DTR 接收目标日志。UART 使用前台轮询，长时间扫描可能丢字节，无硬件流控。暂未启用 WCH、SPI、GPIO 隧道和硬件定时采样。
+WCH 两种传输共用 PIO2 SM0，GP2 和 GP5 保持高阻。连接目标前先移除回环跳线，共地并确认 3.3 V 电平。
+
+- 单线 SDI 只用 GP3，开漏输出，GP4 保持高阻。支持接口复位、41 位常规帧、33 位旁路帧及 DATA0 批量传输。100 kHz 至 10 MHz 是脉宽基准，每位占 12 个基准周期，目标拉低 SWIO 时会延长。建议先用 1 MHz。仅靠板内弱上拉时，实测接 DSLogic 后释放到 1.5 V 约需 0.8 µs，会影响高速时的位判决。高速测试建议先确认目标侧上拉和波形，必要时在 GP3 和 3V3 之间加 2.2 kΩ 上拉。
+- 双线 RVSWD 使用 GP3 和 GP4。沿用公共层的 52 位短帧，另发停止时钟。支持普通及窄回复、奇偶校验、应答检查和 SDI 切换后的连接。时钟为 1 至 6、8、9、10、12、15、18、20、25、30 MHz，换向和状态阶段有额外等待。两种传输均支持 100 至 900 kHz 的 100 kHz 整数档以及 125、250、750 kHz。SDI 另支持 1 至 10 MHz 的整数档。
+
+CDC 默认 115200 8N1，打开 DTR 接收目标日志。UART 使用前台轮询，长时间扫描可能丢字节，无硬件流控。暂未启用 SPI、GPIO 隧道和硬件定时采样。
 
 ## 构建
 
@@ -46,6 +51,8 @@ cmake --build firmware/build/pico2
 2. 配置完成后板载 LED 亮，USB 产品名为 `ProbeX Pico 2`，序列号以 `PXP2-` 开头，固件 profile ID 为 7。确认选中此探针，避免同 VID/PID 的其他探针被误用。
 3. 断开调试客户端，安装 PyUSB 和 libusb 后运行 `python3 firmware/tests/pico2_usb_smoke.py`。它会新建会话，检查 HELLO、64/128/129 字节请求和固件信息。拔插后重复一次。
 4. 首次连接目标从 100 kHz 开始。SWD 读取 DPIDR，JTAG 读取 IDCODE，再逐档升频。用逻辑分析仪核对 SWDIO 换向、TDO 采样与 nRESET 释放。串口单独验证时断开目标 UART，短接 GP0 和 GP1，关闭终端本地回显后测试。
+
+断开外部目标后，运行 `python3 firmware/tests/pico2_usb_smoke.py --wch-unconnected` 核对 WCH 能力位图、全部 22 档 SDI 和 27 档 RVSWD 的无应答处理及非法频率拒绝。此测试会发送接口复位和配置写入。接真实目标后还需检查 SDI CPBR、RVSWD DMSTATUS 和 DMI 读写。
 
 ## 参考板测试
 

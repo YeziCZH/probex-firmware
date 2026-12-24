@@ -28,7 +28,7 @@
     X(3, 60, 0) X(4, 45, 0) X(5, 36, 0) X(6, 30, 0) \
     X(8, 23, 1) X(9, 20, 0) X(10, 18, 0) \
     X(12, 15, 0) X(15, 12, 0) X(18, 10, 0) X(20, 9, 0)
-#ifdef PROBEX_WCH_PACKED_RVSWD
+#if defined(PROBEX_WCH_PACKED_RVSWD) || defined(PROBEX_WCH_PIO)
 #define WCH_RVSWD_MAX_CLOCK_HZ 30000000U
 #define WCH_RVSWD_CLOCK_BITMAP (0x7U WCH_RVSWD_COMMON_FAST_CLOCKS(WCH_RVSWD_LITE_CLOCK_BIT) | (1U << 25) | (1U << 30))
 #else

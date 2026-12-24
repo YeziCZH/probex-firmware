@@ -6,6 +6,7 @@
 
 enum { MODE = 3, CLK = 4, SM = 0 };
 void pico2_cjtag_disconnect(void);
+void pico2_wch_disconnect(void);
 
 /* Pipeline complete groups without waiting for a round trip per FIFO word.
  * Limit outstanding responses to four so that RX can never block TX. */

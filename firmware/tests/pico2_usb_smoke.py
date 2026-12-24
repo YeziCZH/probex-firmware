@@ -69,6 +69,28 @@ def waveform(dev, mode, mhz):
         request(dev, tag + 1, 1, struct.pack("<BBBH", 2, 2, 0, 8180))
 
 
+def wch_unconnected(dev):
+    """No target. Check exact clocks, failed discovery and cleanup after every attempt."""
+    caps = request(dev, 6, 0x20)
+    sub_khz = (100, 125, 200, 250, 300, 400, 500, 600, 700, 750, 800, 900)
+    tag = 7
+    for kind, name, rates in ((5, "SDI", range(1, 11)),
+                              (6, "RVSWD", (1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 18, 20, 25, 30))):
+        entry = struct.unpack_from("<BBxx5I", caps, 4 + (kind - 1) * 24)
+        mask = 1 + sum(1 << mhz for mhz in rates)
+        if entry != (kind, 1, max(rates) * 1000000, mask, 0, 0, 0x1FFE0):
+            raise RuntimeError(f"unexpected {name} capabilities {entry}")
+        clocks = [khz * 1000 for khz in sub_khz] + [mhz * 1000000 for mhz in rates]
+        for hz in clocks + [0, 123456, 31000000]:
+            # A disconnected line must never pass CPBR or DMSTATUS discovery.
+            expected = 8 if hz in clocks else 2
+            reply = request(dev, tag, 0x21, struct.pack("<II", kind, hz), status=expected)
+            tag += 1
+            if len(reply) != 12 or reply[0] or any(reply[8:]):
+                raise RuntimeError(f"{name} still configured after failure at {hz} Hz")
+        print(f"{name} passed {len(clocks)} no-target checks and 3 invalid rates")
+
+
 def oscan1(dev):
     """Exercise entry, escape, re-entry and partial FIFO groups with no target."""
     tag = 6
@@ -132,6 +154,8 @@ if __name__ == "__main__":
     tests.add_argument("--loopback", action="store_true",
                         help="requires GP2 wired to GP5 with no target connected")
     tests.add_argument("--oscan1", action="store_true", help="cJTAG command checks without a target")
+    tests.add_argument("--wch-unconnected", action="store_true",
+                       help="attempt SDI and RVSWD discovery, requires disconnected target")
     args = parser.parse_args()
     probes = [d for d in usb.core.find(find_all=True, idVendor=0x34B7, idProduct=0x8003)
               if d.product == "ProbeX Pico 2" and (d.serial_number or "").startswith("PXP2-")]
@@ -143,6 +167,8 @@ if __name__ == "__main__":
         smoke(device)
         if args.loopback:
             loopback(device)
+        elif args.wch_unconnected:
+            wch_unconnected(device)
         elif args.oscan1:
             oscan1(device)
         elif args.wave:

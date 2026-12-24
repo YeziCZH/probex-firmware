@@ -49,6 +49,7 @@ static void disconnect(void)
     }
     if (initialized) hw_clear_bits(&pio0->input_sync_bypass, (1u << TDO) | (1u << MODE));
     pico2_cjtag_disconnect();
+    pico2_wch_disconnect();
     active = OFF;
     rate = 0;
 }
