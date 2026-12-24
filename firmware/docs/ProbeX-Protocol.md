@@ -712,9 +712,11 @@ Layout: `version:u8(1), max_ops:u8(16), reserved:u16(0), swd_flags:u16, jtag_fla
 | `4` | ADIv5 MEM-AP (`kind 5`) | `12` | Direct SWJ pin control (`0x0D`) |
 | `5` | JTAG attach from Run-Test/Idle | `13` | Cortex-M native debug (`0x0E`) |
 | `6` | Full DP/AP access (`kind 6`) | `14` | 32-item read-only `CORE_REGISTER_BATCH` (`0x09`) |
-| `7` | Recoverable per-item target fault (`0x80` flag) | — | — |
+| `7` | Recoverable per-item target fault (`0x80` flag) | `15` | JTAG core read WAIT handling |
 
-> Bit 14 (`0x4000`) permits up to 32 read-only items per `0x09` request on that transport. Without this bit, or for any request containing writes, the limit remains 16. The `0x0B` `max_ops` field is unchanged. akaLink Lite, HSLink Pro, HPM5301EVK Lite and HPM5300EVK all enable this capability and report `swd_flags = 0x7BDB`, `jtag_flags = 0x7EF5` with native debug enabled (`0x5BDB` / `0x5EF5` without native debug).
+> Bit 15 (`0x8000`) in `jtag_flags` indicates that banked core reads handle WAIT after a register selector write. Without it, use single reads for JTAG above 1 MHz. Bit 14 alone only describes packet capacity.
+
+> Bit 14 (`0x4000`) permits up to 32 read-only items per `0x09` request on that transport. Without this bit, or for any request containing writes, the limit remains 16. The `0x0B` `max_ops` field is unchanged. akaLink Lite, HSLink Pro, HPM5301EVK Lite and HPM5300EVK all enable this capability and report `swd_flags = 0x7BDB`, `jtag_flags = 0xFEF5` with native debug enabled (`0x5BDB` / `0xDEF5` without native debug).
 > Boards with full DFP and native debug but without bit 14 report `swd_flags = 0x3BDB`, `jtag_flags = 0x3EF5` (`0x1BDB` / `0x1EF5` without native debug).
 
 #### `0x0B EXECUTE_DAP_BATCH`

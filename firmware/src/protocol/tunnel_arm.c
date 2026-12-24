@@ -52,6 +52,7 @@
 #define ARM_DFP_CAP_NATIVE      0U
 #endif
 #define ARM_DFP_CAP_CORE_READ32 0x4000U
+#define ARM_DFP_CAP_JTAG_CORE_WAIT 0x8000U
 #define ARM_DFP_OP_SWJ_OUT           1U
 #define ARM_DFP_OP_SWD_IN            2U
 #define ARM_DFP_OP_JTAG              3U
@@ -114,7 +115,8 @@ static probex_status_t handle_get_dfp_caps(const probex_session_t *session, cons
             (gpio ? ARM_DFP_CAP_SWJ_PINS : 0U) | logical : 0U;
     const uint16_t jtag = board->arm_jtag_max_clock_hz && gpio
         ? ARM_DFP_CAP_SWJ_OUT | ARM_DFP_CAP_JTAG | ARM_DFP_CAP_JTAG_IDLE | ARM_DFP_CAP_JTAG_CHAIN |
-            ARM_DFP_CAP_SWJ_PINS | logical : 0U;
+            ARM_DFP_CAP_SWJ_PINS | logical |
+            (board->arm_core_banked_reads ? ARM_DFP_CAP_JTAG_CORE_WAIT : 0U) : 0U;
     probex_store_le16(reply->body + 4U, swd);
     probex_store_le16(reply->body + 6U, jtag);
     probex_store_le32(reply->body + 8U, ARM_DFP_BATCH_MAX_US);
