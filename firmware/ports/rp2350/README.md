@@ -245,3 +245,11 @@ The encoder retains deviations greater than eight ticks from the predicted
 timestamp and reanchors the grid there. Reconstructed times can differ from
 FIFO observations by up to 53.34 ns. Use encoding 3 to measure fine jitter.
 The core 1 missed-period counter always uses the original observations.
+
+For encoding 4 at 250 kS/s and above, the probe groups up to five
+individually framed blocks in one bulk IN transfer. Parse wire lengths
+independently of USB transfer boundaries. Uncompressed 32-bit values
+normally produce 5245 bytes in 82 packets. The next slot can be armed
+directly from the completion interrupt. The final partial group is flushed
+before the terminal frame. Grouping adds up to four block periods of
+buffering before the first submission (4.096 ms at 250 kS/s).

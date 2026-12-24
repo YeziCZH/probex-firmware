@@ -390,7 +390,7 @@ if [[ -d "${CHERRYUSB_DIR}" ]]; then
         "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -I "${WORK}" "${USB_INCS[@]}" \
         tests/arm_native_budget_test.c -o "${WORK}/arm_native_budget_test"
     "${WORK}/arm_native_budget_test"
-    gcc -std=c11 -Wall -Wextra -Werror -DPROBEX_ENABLE_ARM_STRICT_DUMP=1 -DPROBEX_ENABLE_ARM=1 \
+    gcc -std=c11 -DPROBEX_ARM_WORKER=1 -Wall -Wextra -Werror -DPROBEX_ENABLE_ARM_STRICT_DUMP=1 -DPROBEX_ENABLE_ARM=1 \
         -DPROBEX_USB_PORT_CONFIG_HEADER=\"probex_usb_port_config.h\" \
         "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -I "${WORK}" "${USB_INCS[@]}" \
         src/core/probex_memory.c src/usb/probex_vendor_tx_slots.c tests/probex_vendor_tx_slots_test.c -o "${WORK}/probex_vendor_tx_slots_test"

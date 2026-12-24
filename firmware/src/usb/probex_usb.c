@@ -70,6 +70,20 @@ static volatile bool s_vendor_tx_faulted;
 static volatile bool s_vendor_tx_timed_out;
 static volatile bool s_vendor_tx_abandoned;
 static probex_vendor_tx_slot_t *volatile s_vendor_tx_slot;
+#ifdef PROBEX_ARM_WORKER
+/* One lookahead transfer, owned by USB until completion or reset. */
+static probex_vendor_tx_slot_t *volatile s_vendor_next_slot;
+static probex_vendor_tx_usb_transfer_t s_vendor_next_transfer;
+static bool start_vendor_in_transfer(probex_vendor_tx_usb_transfer_t transfer);
+
+static void drop_vendor_next(void)
+{
+    if (s_vendor_next_slot) {
+        (void)probex_vendor_tx_slot_release_usb_hw(s_vendor_next_slot);
+        s_vendor_next_slot = NULL;
+    }
+}
+#endif
 static volatile bool s_vendor_out_arm_pending;
 static volatile bool s_vendor_zlp_pending;
 static volatile uint32_t s_vendor_tx_deadline;
@@ -311,6 +325,18 @@ static void vendor_in_callback(uint8_t busid, uint8_t ep, uint32_t nbytes)
             (void)probex_vendor_tx_slot_release_usb_hw(s_vendor_tx_slot);
             s_vendor_tx_slot = NULL;
         }
+#ifdef PROBEX_ARM_WORKER
+        if (s_vendor_next_slot) {
+            if (!s_vendor_tx_timed_out && !s_protocol_reset_requested && !probex_pal_usb_link_event_pending()) {
+                s_vendor_tx_slot = s_vendor_next_slot;
+                s_vendor_next_slot = NULL;
+                s_vendor_tx_deadline = usb_deadline_after_ms(USB_TX_WATCHDOG_MS);
+                (void)start_vendor_in_transfer(s_vendor_next_transfer);
+                return;
+            }
+            drop_vendor_next();
+        }
+#endif
         s_vendor_tx_busy = false;
         s_vendor_tx_timed_out = false;
         s_vendor_zlp_pending = false;
@@ -472,6 +498,9 @@ static void invalidate_usb_session(void)
 
 void probex_usb_vendor_in_aborted(void)
 {
+#ifdef PROBEX_ARM_WORKER
+    drop_vendor_next();
+#endif
     /* The port has retired both IN banks, but an aborted reply must
      * neither count as successful delivery nor trigger a reboot. */
     if (s_vendor_tx_slot)
@@ -564,6 +593,9 @@ static void usb_event_handler(uint8_t busid, uint8_t event)
 /* Call with no foreground RX borrow and with the controller idle. */
 static void reset_usb_transfers(void)
 {
+#ifdef PROBEX_ARM_WORKER
+    drop_vendor_next();
+#endif
     probex_usb_rx_queue_reset(&s_vendor_rx_queue);
     s_vendor_out_active_index = VENDOR_OUT_ACTIVE_INVALID;
     if (s_vendor_tx_slot != NULL) {
@@ -977,11 +1009,34 @@ static PROBER_DEBUG_RAMFUNC bool start_vendor_in_transfer(probex_vendor_tx_usb_t
     return true;
 }
 
+#ifdef PROBEX_ARM_WORKER
+bool probex_usb_can_chain(const probex_vendor_tx_slot_t *slot)
+{
+    if (!slot || !s_configured || s_vendor_next_slot || !s_vendor_tx_busy || s_vendor_tx_timed_out ||
+        s_vendor_tx_abandoned || s_vendor_tx_faulted || s_protocol_reset_requested ||
+        probex_pal_usb_link_event_pending() || probex_vendor_tx_slot_frame_count(slot) < 2)
+        return false;
+    const uint8_t *a = probex_vendor_tx_slot_frame(s_vendor_tx_slot);
+    const uint8_t *b = probex_vendor_tx_slot_frame(slot);
+    return a && b && a[0] == PROBER_TUNNEL_ARM && a[1] == (PROBER_FRAME_STREAM | PROBER_FRAME_MORE) &&
+           a[6] == ARM_OP_SAMPLE_STREAM && b[6] == a[6] && probex_load_le32(a) == probex_load_le32(b);
+}
+#endif
+
 PROBER_DEBUG_RAMFUNC
 static bool probex_usb_vendor_submit_slot_locked(probex_vendor_tx_slot_t *slot, probex_bootloader_t reboot_after_tx)
 {
     probex_vendor_tx_usb_transfer_t transfer;
 
+#ifdef PROBEX_ARM_WORKER
+    if (reboot_after_tx == PROBEX_BOOTLOADER_NONE && probex_usb_can_chain(slot)) {
+        s_vendor_next_transfer = probex_vendor_tx_slot_prepare_usb(slot);
+        if (!s_vendor_next_transfer.frame)
+            return false;
+        s_vendor_next_slot = slot;
+        return true;
+    }
+#endif
     if (!probex_usb_vendor_tx_state_ready()) {
         return false;
     }

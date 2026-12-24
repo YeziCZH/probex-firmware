@@ -145,6 +145,9 @@ void probex_usb_vendor_rx_flush(void);
  * @return true when the vendor endpoint can accept a slot.
  */
 bool probex_usb_vendor_tx_ready(void);
+#ifdef PROBEX_ARM_WORKER
+bool probex_usb_can_chain(const struct probex_vendor_tx_slot *slot);
+#endif
 /** Submit a TX slot. Ownership transfers to USB only on success.
  * @param[in] slot Filled vendor TX slot.
  * @param[in] reboot_after_tx Optional bootloader destination to publish after transfer completion.

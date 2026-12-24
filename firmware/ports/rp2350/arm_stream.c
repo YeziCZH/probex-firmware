@@ -6,6 +6,7 @@
 #include "probex_pal.h"
 #include "probex_stream.h"
 #include "probex_usb.h"
+#include "probex_vendor_tx_slots.h"
 #include "hardware/structs/systick.h"
 #include <stdatomic.h>
 #include <string.h>
@@ -61,10 +62,20 @@ static bool active(void *ctx) { (void)ctx; return true; }
 static bool allow(const tunnel_frame_t *request) { (void)request; return false; }
 static probex_stream_profile_t profile(void *ctx) { (void)ctx; return PROBEX_STREAM_PROFILE_COOPERATIVE; }
 
+/* Five 1049-byte frames occupy 82 full-speed IN packets, with only
+ * three bytes unused in the final packet. Keep low rates responsive. */
+enum { burst = 5, max_grid_body = 1031 + 1030 };
+
+static bool burst_enabled(void)
+{
+    return encoding == 4 && interval <= 600;
+}
+
 static bool ready(void *ctx)
 {
     (void)ctx;
-    return !atomic_load(&running) || atomic_load(&published) != atomic_load(&consumed);
+    return !atomic_load(&running) ||
+           atomic_load(&published) - atomic_load(&consumed) >= (burst_enabled() ? burst : 1);
 }
 
 static void abort_stream(void *ctx, probex_status_t reason)
@@ -280,7 +291,6 @@ static unsigned encode_vector(uint8_t *dst, block_t *b)
 static probex_status_t take(void *ctx, struct probex_vendor_tx_slot *slot, tunnel_reply_t *reply)
 {
     (void)ctx;
-    (void)slot;
     reply->opcode = ARM_OP_SAMPLE_STREAM;
     reply->status = PROBER_STATUS_OK;
     const bool done = !atomic_load(&running);
@@ -288,7 +298,17 @@ static probex_status_t take(void *ctx, struct probex_vendor_tx_slot *slot, tunne
     if (i != atomic_load(&published)) {
         reply->body_length = selection ? encode_vector(reply->body, queue_block(i))
                                        : encode(reply->body, queue_block(i));
-        atomic_store(&consumed, i + 1);
+        unsigned used = reply->body_length;
+        unsigned n = 1;
+        while (burst_enabled() && n < burst && i + n < atomic_load(&published) &&
+               used + PROBER_FRAME_HEADER_SIZE + max_grid_body <= sizeof(reply->body)) {
+            unsigned len = encode_vector(reply->body + used + PROBER_FRAME_HEADER_SIZE, queue_block(i + n));
+            if (!probex_vendor_tx_slot_stream_tail(slot, len))
+                break;
+            used += PROBER_FRAME_HEADER_SIZE + len;
+            ++n;
+        }
+        atomic_store(&consumed, i + n);
     } else if (done) {
         arm_worker_release();
         probex_stream_unregister(&ops, NULL);

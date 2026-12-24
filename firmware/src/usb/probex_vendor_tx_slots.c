@@ -39,6 +39,10 @@ struct probex_vendor_tx_slot {
     };
     probex_vendor_tx_slot_state_t state;
     uint8_t trailing_length;
+#ifdef PROBEX_ARM_WORKER
+    uint8_t stream_extra;
+    uint16_t stream_bytes;
+#endif
 #if defined(PROBEX_ENABLE_ARM_STRICT_DUMP) && PROBEX_ENABLE_ARM
     uint16_t bound_capacity;
     uint8_t *volatile bound_frame;
@@ -122,6 +126,10 @@ static void release_slot(probex_vendor_tx_slot_t *slot)
 #endif
     slot->state = PROBER_VENDOR_TX_SLOT_FREE;
     slot->trailing_length = 0U;
+#ifdef PROBEX_ARM_WORKER
+    slot->stream_extra = 0;
+    slot->stream_bytes = 0;
+#endif
 }
 
 void probex_vendor_tx_slots_init(void)
@@ -215,9 +223,28 @@ bool probex_vendor_tx_slot_append(probex_vendor_tx_slot_t *slot, uint8_t tunnel,
     return true;
 }
 
+#ifdef PROBEX_ARM_WORKER
+bool probex_vendor_tx_slot_stream_tail(probex_vendor_tx_slot_t *slot, uint16_t length)
+{
+    if (!slot || slot->state != PROBER_VENDOR_TX_SLOT_BUILD || slot->trailing_length ||
+        slot->stream_extra >= UINT8_MAX - 1U || slot_frame_bytes(slot) != slot->header ||
+        slot->reply.body_length + slot->stream_bytes + PROBER_FRAME_HEADER_SIZE + length > sizeof(slot->reply.body))
+        return false;
+    uint8_t *next = slot->reply.body + slot->reply.body_length + slot->stream_bytes;
+    probex_store_le16(next + 4, length);
+    slot->stream_bytes += PROBER_FRAME_HEADER_SIZE + length;
+    ++slot->stream_extra;
+    return true;
+}
+#endif
+
 PROBER_DEBUG_RAMFUNC
 uint8_t probex_vendor_tx_slot_frame_count(const probex_vendor_tx_slot_t *slot)
 {
+#ifdef PROBEX_ARM_WORKER
+    if (slot->stream_extra)
+        return 1U + slot->stream_extra;
+#endif
     return slot->trailing_length ? 2U : 1U;
 }
 
@@ -242,6 +269,20 @@ bool probex_vendor_tx_slot_queue(probex_vendor_tx_slot_t *slot, uint8_t tunnel_i
     frame[1] = flags;
     probex_store_le16(&frame[2], tag);
     probex_store_le16(&frame[4], (uint16_t)(slot->reply.body_length));
+#ifdef PROBEX_ARM_WORKER
+    if (slot->stream_extra) {
+        if (flags != (PROBER_FRAME_STREAM | PROBER_FRAME_MORE) || slot->trailing_length ||
+            slot->reply.body_length + slot->stream_bytes > sizeof(slot->reply.body))
+            return false;
+        uint8_t *next = slot->reply.body + slot->reply.body_length;
+        for (unsigned i = 0; i < slot->stream_extra; ++i) {
+            probex_memcpy(next, frame, 4);
+            next[6] = frame[6];
+            next[7] = frame[7];
+            next += PROBER_FRAME_HEADER_SIZE + probex_load_le16(next + 4);
+        }
+    }
+#endif
     slot->state = PROBER_VENDOR_TX_SLOT_PENDING;
     return true;
 }
@@ -282,6 +323,9 @@ probex_vendor_tx_usb_transfer_t probex_vendor_tx_slot_prepare_usb(probex_vendor_
 
     transfer.frame = slot_frame_bytes(slot);
     transfer.length = (uint16_t)(PROBER_FRAME_HEADER_SIZE + slot->reply.body_length + slot->trailing_length);
+#ifdef PROBEX_ARM_WORKER
+    transfer.length += slot->stream_bytes;
+#endif
     slot->state = PROBER_VENDOR_TX_SLOT_USB_HW;
     return transfer;
 }

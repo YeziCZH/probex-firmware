@@ -88,5 +88,25 @@ int main(void)
     assert(probex_vendor_tx_slot_frame_count(slot) == 1U);
     assert(probex_vendor_tx_slot_prepare_usb(slot).length == 8U);
     assert(probex_vendor_tx_slot_release_usb_hw(slot));
+#ifdef PROBEX_ARM_WORKER
+    reply = probex_vendor_tx_slot_acquire(&slot);
+    assert(reply);
+    reply->opcode = 16;
+    reply->status = 0;
+    reply->body_length = 1041;
+    assert(!probex_vendor_tx_slot_stream_tail(slot, UINT16_MAX));
+    for (unsigned i = 1; i < 5; ++i)
+        assert(probex_vendor_tx_slot_stream_tail(slot, 1041));
+    assert(probex_vendor_tx_slot_queue(slot, 3, PROBER_FRAME_STREAM | PROBER_FRAME_MORE, 0xabcd));
+    assert(probex_vendor_tx_slot_frame_count(slot) == 5);
+    probex_vendor_tx_usb_transfer_t burst = probex_vendor_tx_slot_prepare_usb(slot);
+    assert(burst.length == 5245);
+    for (unsigned i = 1; i < 5; ++i)
+        assert(memcmp(burst.frame, burst.frame + 1049*i, 8) == 0);
+    assert(probex_vendor_tx_slot_release_usb_hw(slot));
+    reply = probex_vendor_tx_slot_acquire(&slot);
+    assert(reply && probex_vendor_tx_slot_frame_count(slot) == 1);
+    probex_vendor_tx_slot_release_build(slot);
+#endif
     return 0;
 }

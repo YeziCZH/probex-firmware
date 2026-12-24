@@ -401,9 +401,14 @@ static bool submit_pending_frame(void)
 {
     session_action_t reset_session;
 
-    if ((s_pending_tx_slot == NULL) || !probex_usb_vendor_tx_ready()) {
+    if (!s_pending_tx_slot)
         return true;
-    }
+    bool ready = probex_usb_vendor_tx_ready();
+#ifdef PROBEX_ARM_WORKER
+    ready = ready || probex_usb_can_chain(s_pending_tx_slot);
+#endif
+    if (!ready)
+        return true;
     /* Read while PENDING is still ours; submit may complete synchronously and
      * free/reuse the slot. USB readiness blocks an unconsumed abandonment event,
      * so this scalar always identifies the transfer that generated that event. */
@@ -412,7 +417,7 @@ static bool submit_pending_frame(void)
         /* A reset/disconnect IRQ may invalidate the slot after readiness. */
         return false;
     }
-#if PROBEX_ENABLE_CJTAG && defined(PROBEX_CJTAG_FRAME_SCAN)
+#if defined(PROBEX_ARM_WORKER) || (PROBEX_ENABLE_CJTAG && defined(PROBEX_CJTAG_FRAME_SCAN))
     const unsigned frames = probex_vendor_tx_slot_frame_count(s_pending_tx_slot);
 #else
     const unsigned frames = 1U;
