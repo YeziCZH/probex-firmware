@@ -1035,11 +1035,11 @@ static probex_status_t handle_fence_i(const tunnel_frame_t *request, tunnel_repl
 
 
 #if PROBEX_ENABLE_WCH && defined(PROBEX_WCH_PIO)
-static probex_status_t handle_rvswd_batch(const tunnel_frame_t *request, tunnel_reply_t *reply,
+static probex_status_t handle_wch_batch(const tunnel_frame_t *request, tunnel_reply_t *reply,
                                            uint16_t limit, debug_transport_type_t type)
 {
     const uint8_t op = request->opcode;
-    if (type != DEBUG_TRANSPORT_WCH_RVSWD)
+    if (type != (op == RISCV_DEBUG_OP_SDI_BATCH ? DEBUG_TRANSPORT_WCH_SDI : DEBUG_TRANSPORT_WCH_RVSWD))
         return trv_reply_status(reply, op, PROBER_STATUS_UNSUPPORTED_OPCODE);
     if (request->body_length < 4U)
         return trv_reply_status(reply, op, PROBER_STATUS_LENGTH_MISMATCH);
@@ -1054,7 +1054,7 @@ static probex_status_t handle_rvswd_batch(const tunnel_frame_t *request, tunnel_
         return trv_reply_status(reply, op, PROBER_STATUS_OVERFLOW);
 
     uint16_t done = 0;
-    probex_status_t status = riscv_dtm_rvswd_repeat(body[0], count, write ? body + 4 : NULL,
+    probex_status_t status = riscv_dtm_wch_repeat(body[0], count, write ? body + 4 : NULL,
                                                    write ? NULL : reply->body + 2, &done);
     if (write) riscv_debug_invalidate();
     trv_reply_status(reply, op, status);
@@ -1072,6 +1072,8 @@ static bool direct_dmi_opcode_supported(debug_transport_type_t type, uint8_t opc
     case RISCV_DEBUG_OP_DMI_WRITE:
         return true;
 #if PROBEX_ENABLE_WCH && defined(PROBEX_WCH_PIO)
+    case RISCV_DEBUG_OP_SDI_BATCH:
+        return type == DEBUG_TRANSPORT_WCH_SDI;
     case RISCV_DEBUG_OP_RVSWD_BATCH:
         return type == DEBUG_TRANSPORT_WCH_RVSWD;
 #endif
@@ -1192,8 +1194,9 @@ probex_status_t tunnel_riscv_debug_handle(probex_session_t *session, const tunne
     case RISCV_DEBUG_OP_VERIFY_TARGET_PRESENCE:
         return handle_verify_target_presence(request, reply);
 #if PROBEX_ENABLE_WCH && defined(PROBEX_WCH_PIO)
+    case RISCV_DEBUG_OP_SDI_BATCH:
     case RISCV_DEBUG_OP_RVSWD_BATCH:
-        return handle_rvswd_batch(request, reply, response_limit, transport.type);
+        return handle_wch_batch(request, reply, response_limit, transport.type);
 #endif
     case RISCV_DEBUG_OP_DMI_READ:
         return handle_dmi_read(request, reply);

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #include "board_hal.h"
-#include "fgpio/fgpio_sdi.h"
+#include "pico/bit_ops.h"
 #include "scan.pio.h"
 #include "probex_pal.h"
 #include "rvswd_pack.h"
@@ -14,12 +14,12 @@ static unsigned offset;
 static volatile uint32_t rate;
 static rv_encoder_t encoder;
 static unsigned rv_timeout_us;
-static probex_usb_reset_guard_t rv_guard;
+static probex_usb_reset_guard_t wire_guard;
 static uint32_t rv_read_body[2][6];
 
-static inline bool rv_cancelled(void)
+static inline bool wire_cancelled(void)
 {
-    return !rate || *rv_guard.requested || *rv_guard.rx_overflow || probex_pal_usb_link_event_pending();
+    return !rate || *wire_guard.requested || *wire_guard.rx_overflow || probex_pal_usb_link_event_pending();
 }
 
 void pico2_wch_disconnect(void)
@@ -62,6 +62,7 @@ static probex_status_t start(uint32_t hz, bool sdi)
         pio_gpio_init(pio2, MODE);
         gpio_pull_up(MODE);
         if (hz > 15000000) hw_set_bits(&pio2->input_sync_bypass, 1u << MODE);
+        wire_guard = probex_usb_bind_reset_guard();
         rate = hz;
     }
     restore_interrupts(irq);
@@ -74,30 +75,18 @@ static unsigned ticks_us(unsigned ticks, unsigned hz)
     return (ticks * 1000000u + hz - 1) / hz;
 }
 
-// Never block in the SDK FIFO helpers. USB reset can stop SM0 in the IRQ,
-// and an SDI target can stretch a low pulse indefinitely.
-static probex_status_t __not_in_flash_func(exchange)(const uint32_t *tx, unsigned words,
-                                                    uint32_t rx[2], unsigned timeout_us)
-{
-    uint32_t deadline = time_us_32() + timeout_us;
-    unsigned sent = 0, received = 0;
-    while (received < 2) {
-        if (!rate || probex_usb_protocol_reset_pending()) return PROBER_STATUS_CANCELLED;
-        if (sent < words && !pio_sm_is_tx_fifo_full(pio2, SM))
-            pio_sm_put(pio2, SM, tx[sent++]);
-        if (!pio_sm_is_rx_fifo_empty(pio2, SM))
-            rx[received++] = pio_sm_get(pio2, SM);
-        if ((int32_t)(time_us_32() - deadline) >= 0) {
-            probex_board_debug_pins_release();
-            return PROBER_STATUS_TIMEOUT;
-        }
-    }
-    return rate && !probex_usb_protocol_reset_pending() ? PROBER_STATUS_OK : PROBER_STATUS_CANCELLED;
-}
+static unsigned sdi_gap_us, sdi_timeout_us[2];
 
 probex_status_t probex_wch_sdi_start(uint32_t hz)
 {
-    return wch_sdi_clock_supported(hz) ? start(hz, true) : PROBER_STATUS_INVALID_ARGUMENT;
+    if (!wch_sdi_clock_supported(hz)) return PROBER_STATUS_INVALID_ARGUMENT;
+    probex_status_t status = start(hz, true);
+    if (status == PROBER_STATUS_OK) {
+        sdi_gap_us = ticks_us(20, hz) + (hz <= 400000 ? 25 : 0);
+        sdi_timeout_us[0] = ticks_us(12 * WCH_SDI_FRAME_SLOTS + 64, hz) + 100;
+        sdi_timeout_us[1] = ticks_us(12 * WCH_SDI_BYPASS_FRAME_SLOTS + 64, hz) + 100;
+    }
+    return status;
 }
 
 void probex_wch_sdi_stop(void)
@@ -119,19 +108,35 @@ probex_status_t probex_wch_sdi_reset(void)
     return PROBER_STATUS_OK;
 }
 
-static probex_status_t sdi_frame(uint8_t address, uint32_t value, uint32_t *read, bool bypass)
+static probex_status_t __not_in_flash_func(sdi_frame)(uint8_t address, uint32_t value, uint32_t *read, bool bypass)
 {
-    unsigned hz = rate;
-    if (!hz || loaded != &wch_sdi_program) return PROBER_STATUS_NOT_CONFIGURED;
+    if (!rate || loaded != &wch_sdi_program) return PROBER_STATUS_NOT_CONFIGURED;
+    if (wire_cancelled()) return PROBER_STATUS_CANCELLED;
     if (!gpio_get(MODE)) return PROBER_STATUS_IO_FAULT;
-    unsigned bits = bypass ? WCH_SDI_BYPASS_FRAME_SLOTS : WCH_SDI_FRAME_SLOTS;
-    uint64_t pulses = fgpio_sdi_pulses(address, !read, bypass, value);
-    uint32_t tx[] = {bits - 1, (uint32_t)pulses, pulses >> 32}, rx[2];
-    probex_status_t status = exchange(tx, 3, rx, ticks_us(12 * bits + 64, hz) + 100);
-    if (status != PROBER_STATUS_OK) return status;
-    if (read) *read = (rx[0] << (bits - 32)) | rx[1];
-    busy_wait_us_32(ticks_us(20, hz) + (hz <= 400000 ? 25 : 0));
-    return rate ? PROBER_STATUS_OK : PROBER_STATUS_CANCELLED;
+
+    // MSB-first on the wire, LSB-first in the PIO FIFO. A bypass frame
+    // replaces the start and address with one long low pulse.
+    unsigned prefix = bypass ? WCH_SDI_BYPASS_HEADER_SLOTS : WCH_SDI_HEADER_SLOTS;
+    uint32_t header = bypass ? 0 : 1u | (__rev(address) >> 24) | ((read == NULL) << 8);
+    uint32_t data = read ? UINT32_MAX : __rev(value);
+    // The previous final push drained TX. All three words fit,
+    // including a partial last word. Never block across a USB reset.
+    pio_sm_put(pio2, SM, 31 + prefix);
+    pio_sm_put(pio2, SM, header | (data << prefix));
+    pio_sm_put(pio2, SM, data >> (32 - prefix));
+    uint32_t deadline = time_us_32() + sdi_timeout_us[bypass];
+    while (pio_sm_get_rx_fifo_level(pio2, SM) < 2) {
+        if (wire_cancelled()) return PROBER_STATUS_CANCELLED;
+        if ((int32_t)(time_us_32() - deadline) >= 0) {
+            probex_board_debug_pins_release();
+            return PROBER_STATUS_TIMEOUT;
+        }
+    }
+    uint32_t high = pio_sm_get(pio2, SM);
+    uint32_t low = pio_sm_get(pio2, SM);
+    if (read) *read = (high << prefix) | low;
+    busy_wait_us_32(sdi_gap_us);
+    return wire_cancelled() ? PROBER_STATUS_CANCELLED : PROBER_STATUS_OK;
 }
 
 probex_status_t probex_wch_sdi_frame(uint8_t address, uint32_t value, uint32_t *read, uint32_t *status)
@@ -156,9 +161,11 @@ probex_status_t probex_wch_sdi_data0_batch(uint32_t *read, const uint8_t *write,
                                           size_t words, uint32_t *status)
 {
     if (words && !!read == !!write) return PROBER_STATUS_INVALID_ARGUMENT;
+    // ABSTRACTCS changes the address, so each group starts with DATA0.
+    const bool repeat = write ? wch_sdi_can_bypass_write() : wch_sdi_can_bypass_read();
     for (size_t i = 0; i < words; ++i) {
         uint32_t value = write ? probex_load_le32(write + 4 * i) : 0;
-        probex_status_t result = sdi_frame(4, value, read ? read + i : NULL, false);
+        probex_status_t result = sdi_frame(4, value, read ? read + i : NULL, i && repeat);
         if (result != PROBER_STATUS_OK) return result;
     }
     return status ? sdi_frame(0x16, 0, status, false) : PROBER_STATUS_OK;
@@ -170,7 +177,6 @@ probex_status_t probex_wch_rvswd_start(uint32_t hz, bool narrow_reply)
     probex_status_t status = start(hz, false);
     if (status == PROBER_STATUS_OK) {
         rv_prepare(&encoder, hz, narrow_reply);
-        rv_guard = probex_usb_bind_reset_guard();
         for (unsigned early = 0; early < 2; ++early)
             rv_body(&encoder, false, 0, early, rv_read_body[early]);
         rv_timeout_us = ticks_us(100, hz) + 100;
@@ -193,7 +199,7 @@ static inline __attribute__((always_inline)) probex_status_t rv_frame(
     // words. Mask only while feeding this frame, never during ACK wait.
     const bool protect = rate == 30000000u;
     uint32_t irq = protect ? save_and_disable_interrupts() : 0;
-    if (rv_cancelled()) {
+    if (wire_cancelled()) {
         if (protect) restore_interrupts(irq);
         return PROBER_STATUS_CANCELLED;
     }
@@ -212,7 +218,7 @@ static inline __attribute__((always_inline)) probex_status_t rv_frame(
     // every TX word has been consumed before the following frame starts.
     for (unsigned sent = 1; sent < 6; ++sent) {
         while (pio_sm_is_tx_fifo_full(pio2, SM)) {
-            if (rv_cancelled()) {
+            if (wire_cancelled()) {
                 if (protect) restore_interrupts(irq);
                 return PROBER_STATUS_CANCELLED;
             }
@@ -229,7 +235,7 @@ static inline __attribute__((always_inline)) probex_status_t rv_frame(
     // STOP produces the second word. Poll in short groups so timer
     // reads do not dominate the gap between frames.
     while (pio_sm_get_rx_fifo_level(pio2, SM) < 2) {
-        if (rv_cancelled()) return PROBER_STATUS_CANCELLED;
+        if (wire_cancelled()) return PROBER_STATUS_CANCELLED;
         if (pio_sm_get_rx_fifo_level(pio2, SM) >= 2) break;
         if ((int32_t)(time_us_32() - deadline) >= 0) {
             probex_board_debug_pins_release();
@@ -240,7 +246,7 @@ static inline __attribute__((always_inline)) probex_status_t rv_frame(
     uint32_t low = pio_sm_get(pio2, SM);
     capture->payload = (high << 14) | (low >> 7);
     capture->tail = (low >> 3 & 15u) << 4;
-    return rv_cancelled() ? PROBER_STATUS_CANCELLED : PROBER_STATUS_OK;
+    return wire_cancelled() ? PROBER_STATUS_CANCELLED : PROBER_STATUS_OK;
 }
 
 probex_status_t __not_in_flash_func(probex_wch_rvswd_pio_short)(

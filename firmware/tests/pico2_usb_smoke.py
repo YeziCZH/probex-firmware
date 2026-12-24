@@ -101,20 +101,24 @@ def wch_unconnected(dev):
         print(f"{name} passed {len(clocks)} no-target checks and 3 invalid rates")
 
 
-def rvswd_batch(dev):
-    """Check raw DMSTATUS batches with an attached 30 MHz RVSWD target."""
+def wch_batch(dev, sdi=False):
+    """Check raw DMSTATUS batches with an attached target."""
+    if sdi:
+        name, kind, opcode, hz = "SDI", 5, 0x40, 4000000
+    else:
+        name, kind, opcode, hz = "RVSWD", 6, 0x3F, 30000000
     try:
-        request(dev, 6, 0x21, struct.pack("<II", 6, 30000000))
+        request(dev, 6, 0x21, struct.pack("<II", kind, hz))
         # Reject invalid requests before any register access.
-        request(dev, 7, 0x3F, struct.pack("<BBH", 0x11, 0, 0), status=2, tunnel=1)
-        request(dev, 8, 0x3F, struct.pack("<BBH", 0x11, 1, 1), status=9, tunnel=1)
+        request(dev, 7, opcode, struct.pack("<BBH", 0x11, 0, 0), status=2, tunnel=1)
+        request(dev, 8, opcode, struct.pack("<BBH", 0x11, 1, 1), status=9, tunnel=1)
         for tag, count in enumerate((1, 16, 256, 2042, 2044), 9):
             body = struct.pack("<BBH", 0x11, 0, count)
-            result = request(dev, tag, 0x3F, body, tunnel=1)
+            result = request(dev, tag, opcode, body, tunnel=1)
             done, *values = struct.unpack(f"<H{count}I", result)
             if done != count or any(value & 15 != 2 for value in values):
-                raise RuntimeError(f"invalid RVSWD DMSTATUS batch, {done}/{count}")
-        print("RVSWD DMSTATUS batch checks passed")
+                raise RuntimeError(f"invalid {name} DMSTATUS batch, {done}/{count}")
+        print(f"{name} DMSTATUS batch checks passed")
     finally:
         request(dev, 14, 1, struct.pack("<BBBH", 2, 2, 0, 8180))
 
@@ -182,6 +186,8 @@ if __name__ == "__main__":
     tests.add_argument("--loopback", action="store_true",
                         help="requires GP2 wired to GP5 with no target connected")
     tests.add_argument("--oscan1", action="store_true", help="cJTAG command checks without a target")
+    tests.add_argument("--sdi-batch", action="store_true",
+                       help="read DMSTATUS batches from a 4 MHz SDI target")
     tests.add_argument("--rvswd-batch", action="store_true",
                        help="read DMSTATUS batches from a 30 MHz RVSWD target")
     tests.add_argument("--wch-unconnected", action="store_true",
@@ -197,8 +203,8 @@ if __name__ == "__main__":
         smoke(device)
         if args.loopback:
             loopback(device)
-        elif args.rvswd_batch:
-            rvswd_batch(device)
+        elif args.rvswd_batch or args.sdi_batch:
+            wch_batch(device, args.sdi_batch)
         elif args.wch_unconnected:
             wch_unconnected(device)
         elif args.oscan1:
