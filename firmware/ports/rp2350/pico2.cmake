@@ -65,10 +65,10 @@ target_compile_definitions(probex PRIVATE
 target_link_libraries(probex PRIVATE pico_stdlib pico_unique_id hardware_pio hardware_watchdog)
 option(PROBEX_PICO2_ARM_WORKER "Execute ARM commands on core 1" ON)
 if(PROBEX_PICO2_ARM_WORKER)
-    target_sources(probex PRIVATE ports/rp2350/arm_worker.c)
+    target_sources(probex PRIVATE ports/rp2350/arm_worker.c ports/rp2350/arm_stream.c)
     target_compile_definitions(probex PRIVATE PROBEX_ARM_WORKER=1 PICO_CORE1_STACK_SIZE=0)
     target_link_libraries(probex PRIVATE pico_multicore)
-    set_source_files_properties(ports/rp2350/arm_worker.c PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
+    set_source_files_properties(ports/rp2350/arm_worker.c ports/rp2350/arm_stream.c PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
     add_custom_command(TARGET probex POST_BUILD
         COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:probex>
                 -P "${CMAKE_CURRENT_LIST_DIR}/check_worker.cmake" VERBATIM)

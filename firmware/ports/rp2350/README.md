@@ -132,3 +132,28 @@ Pico 2 扩展命令使用 RISC-V 调试隧道 `0x01`、操作码 `0x3F`。先配
 每批首字发送完整的 41 位帧。只有连接时验证了对应方向的旁路能力，后续同地址访问才使用 33 位短帧。地址 `0x7C` 至 `0x7F` 始终使用完整帧。启用 autoexec 时请使用 DATA0 流路径，每组最多 16 字，组后读取 ABSTRACTCS，下一组重新发送完整帧。
 
 SDI 配置频率为 100 kHz 至 10 MHz 的时序基准，每位占 12 个周期，开漏上升等待会进一步延长帧时间。连接支持 4 MHz 基准的目标后，可运行 `python3 firmware/tests/pico2_usb_smoke.py --sdi-batch` 检查 DMSTATUS 和批量边界。
+
+### Dual-core continuous sampling
+
+With PROBEX_PICO2_ARM_WORKER enabled, select SWD or JTAG first. Send ARM
+opcode 0x10 once via exchange_stream_into. The little-endian request body
+is Hz:u32 (30000000), AP:u8, aligned address:u32, sample count:u32
+(256 to 5999872 in multiples of 256), encoding:u8 (0 raw, 1 adaptive).
+Each read is one fixed-address MEM-AP word. The stream owns the bus until
+the terminal frame or session reset. Check terminal status before using data.
+
+Core 1 issues posted reads on a 1500-cycle grid. Its private 150 MHz SysTick
+timestamps the software issue point, not the external clock edge. Core 0
+copies ready blocks into USB TX slots. If both SRAM blocks are occupied,
+sampling continues and discards a complete block, preserving sample indices.
+
+Successful stream bodies excluding opcode and status are distinguished by length.
+
+* 2052 bytes contain a zero-based first index followed by 256 pairs of u32
+  cycle timestamp and u32 value. Subtract timestamps modulo 2^24.
+* 1287 bytes contain first index, first timestamp, 256 u32 values and
+  255 signed byte interval residuals in cycles relative to 1500. Any
+  residual outside [-128,127] selects raw for the whole block.
+* 12 terminal bytes contain three u32 counters for total reads, discarded
+  reads and missed time slots. Time slots = total reads + missed slots.
+  Check index gaps against discarded reads. Never join timestamps across gaps.

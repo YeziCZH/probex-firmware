@@ -58,9 +58,13 @@ static void worker(void)
         } else {
             command.status = tunnel_arm_handle(command.session, command.request, command.reply);
         }
+        const bool stream = command.request->opcode == ARM_OP_SAMPLE_STREAM &&
+            command.status == PROBER_STATUS_OK && command.reply->deferred;
         atomic_store_explicit(&command.pending, false, memory_order_release);
         __dsb();
         __sev();
+        if (stream)
+            arm_stream_run();
     }
 }
 
@@ -88,6 +92,13 @@ bool arm_worker_abort(void)
 probex_status_t arm_worker_submit(probex_session_t *session, const tunnel_frame_t *request,
                                   tunnel_reply_t *reply)
 {
+    const bool stream = request->opcode == ARM_OP_SAMPLE_STREAM;
+    if (stream && !arm_stream_register()) {
+        reply->opcode = request->opcode;
+        reply->status = PROBER_STATUS_BUSY;
+        reply->body_length = 0;
+        return PROBER_STATUS_BUSY;
+    }
     command.session = session;
     command.request = request;
     command.reply = reply;
@@ -98,6 +109,17 @@ probex_status_t arm_worker_submit(probex_session_t *session, const tunnel_frame_
     while (atomic_load_explicit(&command.pending, memory_order_acquire))
         __wfe();
 
+    if (stream) {
+        if (command.status == PROBER_STATUS_OK && reply->deferred)
+            return command.status;
+        arm_stream_unregister();
+    }
+    arm_worker_release();
+    return command.status;
+}
+
+void arm_worker_release(void)
+{
     /* Keep IRQs enabled while waiting, including a reset concurrent with
      * completion. Return pin ownership only after its handler retired. */
     for (;;) {
@@ -105,7 +127,7 @@ probex_status_t arm_worker_submit(probex_session_t *session, const tunnel_frame_
         if (!multicore_doorbell_is_set_other_core(reset_bell)) {
             submitted = false;
             restore_interrupts(irq);
-            return command.status;
+            return;
         }
         restore_interrupts(irq);
         __wfe();
