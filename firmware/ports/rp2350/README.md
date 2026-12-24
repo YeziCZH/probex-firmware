@@ -223,3 +223,25 @@ The 28-byte terminal body contains seven u32 fields in order, group count,
 discarded groups, missed periods (zero for free running), JTAG retries,
 maximum consecutive WAITs, peak IDLE clocks and nominal cycles per group.
 Measure free-running rate from consecutive timestamps, excluding index gaps.
+
+### Encoding 4 for a periodic single word
+
+Use the 16-byte vector request with encoding 4 and exactly one selected
+lane. Period code 1 means 300 kS/s, codes 5–10 specify microseconds, and
+codes 100–199 request (code + 100) kS/s rounded to the nearest 150 MHz
+tick. Free running requires encoding 3.
+
+Each response starts with first index u32, first timestamp u32, interval
+in ticks u16 and exception count u8. Each exception is one little-endian
+u32 with the sample index (1–255) in the low byte and its absolute 24-bit
+timestamp in the upper bits. In index order, add the interval to the
+previous reconstructed timestamp modulo 2^24, replacing the result at
+each exception. The first timestamp of every block is measured independently.
+The lane length, values, CRC and terminal counters follow encoding 3.
+CRC covers the reconstructed block. The largest header with 255 exceptions
+is 1031 bytes, the same bound as encoding 3.
+
+The encoder retains deviations greater than eight ticks from the predicted
+timestamp and reanchors the grid there. Reconstructed times can differ from
+FIFO observations by up to 53.34 ns. Use encoding 3 to measure fine jitter.
+The core 1 missed-period counter always uses the original observations.

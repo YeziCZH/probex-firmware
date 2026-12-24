@@ -192,10 +192,34 @@ static unsigned pack_steps(uint8_t *dst, const block_t *b, unsigned field, unsig
     return pos;
 }
 
-static unsigned encode_vector(uint8_t *dst, block_t *b)
+/* Core 0 owns this block until consumed advances. Replace FIFO polling
+ * noise with the PIO grid before CRC. Re-anchor at every outlier so the
+ * reconstruction error stays bounded even across a SysTick wrap. */
+static unsigned encode_grid(uint8_t *dst, block_t *b)
+{
+    unsigned pos = 11;
+    probex_store_le16(dst + 8, interval);
+    dst[10] = 0;
+    for (unsigned i = 1; i < batch; ++i) {
+        uint32_t expected = (b->records[i-1][0] + interval) & mask;
+        uint32_t actual = b->records[i][0];
+        if (((actual - expected + 8) & mask) <= 16) {
+            b->records[i][0] = expected;
+        } else {
+            probex_store_le32(dst + pos, (actual << 8) | i);
+            pos += 4;
+            ++dst[10];
+        }
+    }
+    return pos;
+}
+
+static unsigned encode_times(uint8_t *dst, block_t *b)
 {
     probex_store_le32(dst, b->first);
     probex_store_le32(dst + 4, b->records[0][0]);
+    if (encoding == 4)
+        return encode_grid(dst, b);
     dst[8] = selection;
     dst[9] = period_code;
     dst[10] = 1;
@@ -214,6 +238,12 @@ static unsigned encode_vector(uint8_t *dst, block_t *b)
         }
         dst[pos++] = (uint8_t)(dt - interval);
     }
+    return pos;
+}
+
+static unsigned encode_vector(uint8_t *dst, block_t *b)
+{
+    unsigned pos = encode_times(dst, b);
     for (unsigned k = 0; k < lanes; ++k) {
         if (k) {
             b[k].first = b->first;
@@ -222,7 +252,7 @@ static unsigned encode_vector(uint8_t *dst, block_t *b)
         }
         uint8_t *payload = dst + pos + 2;
         unsigned end = 0;
-        if (encoding == 3 && b[k].records[128][1] != b[k].records[127][1]) {
+        if (encoding >= 3 && b[k].records[128][1] != b[k].records[127][1]) {
             unsigned steps = pack_steps(payload + 5, &b[k], 1, batch);
             if (steps) {
                 probex_store_le32(payload, b[k].records[0][1]);
@@ -232,7 +262,7 @@ static unsigned encode_vector(uint8_t *dst, block_t *b)
         }
         if (!end)
             end = pack_values(payload, &b[k]);
-        if (encoding == 3 && end == 69) /* constant lane, omit empty tag table */
+        if (encoding >= 3 && end == 69) /* constant lane, omit empty tag table */
             end = 4;
         unsigned size = end ? end : batch * 4;
         probex_store_le16(dst + pos, size);
@@ -267,7 +297,7 @@ static probex_status_t take(void *ctx, struct probex_vendor_tx_slot *slot, tunne
         probex_store_le32(reply->body + 4, dropped);
         probex_store_le32(reply->body + 8, missed);
         reply->body_length = 12;
-        if (encoding == 3) {
+        if (encoding >= 3) {
             pico2_wait_stats(reply->body + 12);
             probex_store_le32(reply->body + 24, interval);
             reply->body_length = 28;
@@ -304,16 +334,24 @@ probex_status_t arm_stream_begin(const probex_session_t *session, const uint8_t 
 {
     count = probex_load_le32(p + 9);
     encoding = p[13];
-    if (encoding > (vector ? 3 : 2) || !count || count % batch || count > 6000000 || (p[5] & 3) ||
+    if (encoding > (vector ? 4 : 2) || !count || count % batch || count > 6000000 || (p[5] & 3) ||
         probex_load_le32(p) != 30000000 || probex_pal_cycles_hz() != 150000000)
         return PROBER_STATUS_INVALID_ARGUMENT;
     selection = vector ? p[14] : 0;
     period_code = vector ? p[15] : 10;
-    bool single_fast = encoding == 3 && period_code <= 1 && !(selection & (selection - 1));
+    bool single = selection && !(selection & (selection - 1));
+    bool single_fast = encoding >= 3 && period_code <= 1 && single;
+    bool rate = encoding == 4 && period_code >= 100 && period_code <= 199;
+    if (encoding == 4 && (!single || !period_code))
+        return PROBER_STATUS_INVALID_ARGUMENT;
     if (vector && (encoding < 2 || !selection || selection > 15 || (p[5] & 15) ||
-                   (p[15] < 5 && !single_fast) || p[15] > 10 || (p[15] < 7 && selection == 15)))
+                   (p[15] < 5 && !single_fast) || (p[15] > 10 && !rate) || (p[15] < 7 && selection == 15)))
         return PROBER_STATUS_INVALID_ARGUMENT;
     interval = vector ? p[15] * 150U : period;
+    if (rate) {
+        unsigned khz = period_code + 100U;
+        interval = (150000U + khz / 2) / khz;
+    }
     jtag = arm_jtag_selected();
     restore_orun = false;
     lanes = 0;
