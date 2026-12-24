@@ -458,15 +458,72 @@ static struct {
     uint32_t tx[4];
     unsigned n, left, next, offset, groups;
     uint32_t first, ticks;
-    bool jtag, bypass;
+    unsigned retries, streak, peak, idle, minimum, clean;
+    probex_status_t status;
+    bool jtag;
 } stream;
 
-/* Timestamp the same RX event before doing any buffer handoff. The
- * next three requests are already queued while core 1 hands off a block. */
+void pico2_wait_stats(uint8_t *dst)
+{
+    probex_store_le32(dst, stream.retries);
+    probex_store_le32(dst + 4, stream.streak);
+    probex_store_le32(dst + 8, stream.peak);
+}
+
+static inline uint32_t paced_scan(unsigned lane, unsigned idle)
+{
+    uint32_t scan = stream.tx[lane];
+    unsigned budget = scan & 0xfffU;
+    return (scan - MIN(budget, 5 * idle)) | ((idle - 1) << 28);
+}
+
+/* ORUNDETECT is off during this read-only stream. WAIT rejects the
+ * outgoing request; discard its invalid data and keep the same lane.
+ * Never queue a successor until ACK has arrived. */
+static inline probex_status_t queue_jtag(unsigned k)
+{
+    unsigned waits = 0;
+    for (;;) {
+        uint32_t ack = pio_sm_get_blocking(pio0, SM) >> 29;
+        if (!k)
+            stream.ticks = systick_hw->cvr;
+        if (ack == 2) {
+            if (stream.left) {
+                unsigned next = k + 1 == stream.n ? 0 : k + 1;
+                if (++stream.clean == 24) {
+                    stream.clean = 0;
+                    if (stream.idle > stream.minimum)
+                        stream.idle -= stream.idle > 8 ? 1 : 2;
+                }
+                unsigned idle = stream.idle;
+                pio_sm_put(pio0, SM, paced_scan(next, idle));
+                --stream.left;
+            }
+            return PROBER_STATUS_OK;
+        }
+        if (ack != 1)
+            return PROBER_STATUS_IO_FAULT;
+        if (++waits > 8 || reset_pending())
+            return waits > 8 ? PROBER_STATUS_TIMEOUT : PROBER_STATUS_CANCELLED;
+        stream.clean = 0;
+        stream.idle = MIN(16U, stream.idle + (stream.idle < 8 ? 2 : 4));
+        stream.peak = MAX(stream.peak, stream.idle);
+        stream.streak = MAX(stream.streak, waits);
+        ++stream.retries;
+        pio_sm_put(pio0, SM, paced_scan(k, stream.idle));
+        (void)pio_sm_get_blocking(pio0, SM);
+    }
+}
+
+/* Prefetch the first response before handing the prior block to USB. */
 static inline void sample_first(void)
 {
-    stream.first = pio_sm_get_blocking(pio0, SM);
-    stream.ticks = systick_hw->cvr;
+    if (stream.jtag) {
+        stream.status = queue_jtag(0);
+    } else {
+        stream.first = pio_sm_get_blocking(pio0, SM);
+        stream.ticks = systick_hw->cvr;
+    }
 }
 
 /* PIO0 is exclusively owned throughout the MEM-AP lease. Swap its
@@ -481,7 +538,12 @@ void pico2_sample_start(bool jtag, bool bypass, const uint8_t *requests, unsigne
     unsigned off = pio_add_program(pio0, program);
     stream.offset = off;
     stream.jtag = jtag;
-    stream.bypass = bypass;
+    stream.status = PROBER_STATUS_OK;
+    stream.clean = stream.retries = stream.streak = 0;
+    /* In free-running mode six real IDLE clocks avoid recurring WAIT
+     * on F103 at 30 MHz. Timed streams already have a low hold. */
+    stream.minimum = jtag && lanes == 1 && interval < 500 ? 6 : 2;
+    stream.peak = stream.idle = stream.minimum;
     stream.n = lanes;
     stream.groups = groups;
     pio_sm_config cfg = jtag ? mem_jtag_program_get_default_config(off)
@@ -495,20 +557,24 @@ void pico2_sample_start(bool jtag, bool bypass, const uint8_t *requests, unsigne
     pio_sm_init(pio0, SM, off, &cfg);
     /* 150 MHz PIO, five cycles per wire clock. Including the first
      * hold iteration, mem_swd takes 248 cycles and mem_jtag takes
-     * 212 + 5*bypass cycles. Both include two real idle clocks. */
+     * 205 + 5*bypass cycles plus five cycles per real idle clock. */
     for (unsigned i = 0; i < lanes; ++i) {
         unsigned cycles = (i + 1) * interval / lanes - i * interval / lanes;
         if (jtag) {
-            unsigned hold = cycles - (212 + 5 * bypass);
+            unsigned hold = cycles - (205 + 5 * bypass);
             stream.tx[i] = hold | (2U << 12) | (spread(requests[i]) << 17)
                            | ((30U + bypass) << 23);
         } else {
             stream.tx[i] = requests[i] | ((cycles - 248) << 8);
         }
     }
-    for (unsigned i = 0; i < 4; ++i)
-        pio_sm_put(pio0, SM, stream.tx[i % lanes]);
-    stream.left = groups * lanes - 4;
+    if (jtag) {
+        pio_sm_put(pio0, SM, paced_scan(0, stream.minimum));
+    } else {
+        for (unsigned i = 0; i < 4; ++i)
+            pio_sm_put(pio0, SM, stream.tx[i % lanes]);
+    }
+    stream.left = groups * lanes - (jtag ? 1 : 4);
     stream.next = 4 % lanes;
     pio_sm_set_enabled(pio0, SM, true);
     sample_first();
@@ -518,19 +584,25 @@ probex_status_t __attribute__((noinline)) pico2_sample_words(uint32_t *ticks, ui
 {
     *ticks = stream.ticks;
     for (unsigned k = 0; k < stream.n; ++k) {
-        uint32_t lo = k ? pio_sm_get_blocking(pio0, SM) : stream.first;
-        if (stream.left) {
-            pio_sm_put(pio0, SM, stream.tx[stream.next]);
-            if (++stream.next == stream.n)
-                stream.next = 0;
-            --stream.left;
+        uint32_t value;
+        if (stream.jtag) {
+            probex_status_t status = k ? queue_jtag(k) : stream.status;
+            if (status != PROBER_STATUS_OK)
+                return status;
+            value = pio_sm_get_blocking(pio0, SM);
+        } else {
+            uint32_t lo = k ? pio_sm_get_blocking(pio0, SM) : stream.first;
+            if (stream.left) {
+                pio_sm_put(pio0, SM, stream.tx[stream.next]);
+                if (++stream.next == stream.n)
+                    stream.next = 0;
+                --stream.left;
+            }
+            uint32_t hi = pio_sm_get_blocking(pio0, SM);
+            value = (lo >> 3) | (hi << 1);
+            if ((lo & 7) != 1 || (hi >> 31) != (unsigned)__builtin_parity(value))
+                return PROBER_STATUS_IO_FAULT;
         }
-        uint32_t hi = pio_sm_get_blocking(pio0, SM);
-        if ((lo & 7) != (stream.jtag ? 2U : 1U))
-            return stream.jtag && (lo & 7) == 1 ? PROBER_STATUS_BUSY : PROBER_STATUS_IO_FAULT;
-        uint32_t value = (lo >> 3) | (hi << (stream.jtag ? stream.bypass : 1));
-        if (!stream.jtag && (hi >> 31) != (unsigned)__builtin_parity(value))
-            return PROBER_STATUS_IO_FAULT;
         if (previous)
             probex_store_le32(previous, value);
         previous = lane;

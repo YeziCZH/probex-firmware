@@ -16,12 +16,38 @@ typedef struct {
     uint32_t records[batch][2];
 } block_t;
 
-/* At 5 us each 256-group slot covers 1.28 ms of USB backpressure. */
-enum { queue_depth = 16 };
-static block_t blocks[queue_depth][4];
+/* Reuse all four lane slots for single-word captures. */
+static block_t blocks[64];
+static unsigned queue_depth;
+
+static inline block_t *queue_block(unsigned index)
+{
+    return &blocks[queue_depth == 64 ? index % 64 : (index % 16) * 4];
+}
 static unsigned lanes, interval;
-static uint8_t requests[4], selection;
-static bool jtag, bypass;
+static uint8_t requests[4], selection, period_code;
+static bool jtag, bypass, restore_orun;
+static uint32_t saved_ctrl;
+
+/* Preserve the original DP settings. With overrun detection enabled,
+ * a WAIT latches STICKYORUN and suppresses subsequent AP requests. */
+static bool stream_orun(bool restore)
+{
+    uint32_t ctrl = 0;
+    if (!restore) {
+        if (arm_jtag_exchange(6, &ctrl) != ARM_JTAG_REPLY_OK || (ctrl & 0xb2U))
+            return false;
+        saved_ctrl = ctrl & 0x54ffff0dU;
+        restore_orun = (saved_ctrl & 1U) != 0;
+        if (!restore_orun)
+            return true;
+    }
+    ctrl = restore ? saved_ctrl : saved_ctrl & ~1U;
+    return arm_jtag_exchange(4, &ctrl) == ARM_JTAG_REPLY_OK &&
+           arm_jtag_exchange(6, &ctrl) == ARM_JTAG_REPLY_OK &&
+           (ctrl & 0xb3U) == (unsigned)restore;
+}
+
 static uint32_t crc_table[256];
 static atomic_uint published, consumed;
 static atomic_bool running, cancel;
@@ -141,15 +167,43 @@ raw:
 
 /* One common time axis. Per-lane CRC covers the first index and all
  * reconstructed timestamp/value pairs, just like legacy encoding 2. */
+/* Encode nearly linear counters and clocks. Each nibble offsets the
+ * typical step by -7..7. Escape 15 stores the full next word instead.
+ * Limit expansion to the caller's fallback size. */
+static unsigned pack_steps(uint8_t *dst, const block_t *b, unsigned field, unsigned limit)
+{
+    uint32_t wrap = field ? UINT32_MAX : mask;
+    uint32_t step = (b->records[128][field] - b->records[127][field]) & wrap;
+    probex_store_le32(dst, step);
+    memset(dst + 4, 0, batch / 2);
+    unsigned pos = 4 + batch / 2;
+    for (unsigned i = 1; i < batch; ++i) {
+        uint32_t word = b->records[i][field];
+        unsigned code = (word - b->records[i-1][field] - step + 7) & wrap;
+        if (code >= 15) {
+            if (pos + 4 >= limit)
+                return 0;
+            probex_store_le32(dst + pos, word);
+            pos += 4;
+            code = 15;
+        }
+        dst[4 + i/2] |= code << (4 * (i % 2));
+    }
+    return pos;
+}
+
 static unsigned encode_vector(uint8_t *dst, block_t *b)
 {
     probex_store_le32(dst, b->first);
     probex_store_le32(dst + 4, b->records[0][0]);
     dst[8] = selection;
-    dst[9] = interval / 150;
+    dst[9] = period_code;
     dst[10] = 1;
-    unsigned pos = 11;
-    for (unsigned i = 1; i < batch; ++i) {
+    unsigned packed = encoding == 3 ? pack_steps(dst + 11, b, 0, batch - 1) : 0;
+    if (packed)
+        dst[10] = 0;
+    unsigned pos = 11 + packed;
+    for (unsigned i = 1; !packed && i < batch; ++i) {
         unsigned dt = (b->records[i][0] - b->records[i-1][0]) & mask;
         if (dt - interval + 128U > 255U) {
             dst[10] = 4;
@@ -166,7 +220,20 @@ static unsigned encode_vector(uint8_t *dst, block_t *b)
             for (unsigned i = 0; i < batch; ++i)
                 b[k].records[i][0] = b->records[i][0];
         }
-        unsigned end = pack_values(dst + pos + 2, &b[k]);
+        uint8_t *payload = dst + pos + 2;
+        unsigned end = 0;
+        if (encoding == 3 && b[k].records[128][1] != b[k].records[127][1]) {
+            unsigned steps = pack_steps(payload + 5, &b[k], 1, batch);
+            if (steps) {
+                probex_store_le32(payload, b[k].records[0][1]);
+                payload[4] = 2;
+                end = 5 + steps;
+            }
+        }
+        if (!end)
+            end = pack_values(payload, &b[k]);
+        if (encoding == 3 && end == 69) /* constant lane, omit empty tag table */
+            end = 4;
         unsigned size = end ? end : batch * 4;
         probex_store_le16(dst + pos, size);
         pos += 2;
@@ -189,8 +256,8 @@ static probex_status_t take(void *ctx, struct probex_vendor_tx_slot *slot, tunne
     const bool done = !atomic_load(&running);
     const unsigned i = atomic_load(&consumed);
     if (i != atomic_load(&published)) {
-        reply->body_length = selection ? encode_vector(reply->body, blocks[i % queue_depth])
-                                       : encode(reply->body, blocks[i % queue_depth]);
+        reply->body_length = selection ? encode_vector(reply->body, queue_block(i))
+                                       : encode(reply->body, queue_block(i));
         atomic_store(&consumed, i + 1);
     } else if (done) {
         arm_worker_release();
@@ -200,6 +267,11 @@ static probex_status_t take(void *ctx, struct probex_vendor_tx_slot *slot, tunne
         probex_store_le32(reply->body + 4, dropped);
         probex_store_le32(reply->body + 8, missed);
         reply->body_length = 12;
+        if (encoding == 3) {
+            pico2_wait_stats(reply->body + 12);
+            probex_store_le32(reply->body + 24, interval);
+            reply->body_length = 28;
+        }
     }
     return reply->status;
 }
@@ -232,21 +304,25 @@ probex_status_t arm_stream_begin(const probex_session_t *session, const uint8_t 
 {
     count = probex_load_le32(p + 9);
     encoding = p[13];
-    if (encoding > 2 || !count || count % batch || count > 6000000 || (p[5] & 3) ||
+    if (encoding > (vector ? 3 : 2) || !count || count % batch || count > 6000000 || (p[5] & 3) ||
         probex_load_le32(p) != 30000000 || probex_pal_cycles_hz() != 150000000)
         return PROBER_STATUS_INVALID_ARGUMENT;
     selection = vector ? p[14] : 0;
-    if (vector && (encoding != 2 || !selection || selection > 15 || (p[5] & 15) ||
-                   p[15] < 5 || p[15] > 10 || (p[15] < 7 && selection == 15)))
+    period_code = vector ? p[15] : 10;
+    bool single_fast = encoding == 3 && period_code <= 1 && !(selection & (selection - 1));
+    if (vector && (encoding < 2 || !selection || selection > 15 || (p[5] & 15) ||
+                   (p[15] < 5 && !single_fast) || p[15] > 10 || (p[15] < 7 && selection == 15)))
         return PROBER_STATUS_INVALID_ARGUMENT;
     interval = vector ? p[15] * 150U : period;
     jtag = arm_jtag_selected();
+    restore_orun = false;
     lanes = 0;
     for (unsigned i = 0; i < 4; ++i)
         if (selection & (1U << i)) {
             unsigned code = 3 + 4*i;
             requests[lanes++] = jtag ? 1 + 2*i : 0x81U | (code << 1) | (__builtin_parity(code) << 5);
         }
+    queue_depth = lanes <= 1 ? 64 : 16;
     if (tunnel_response_limit(session) < (vector ? 1031 + lanes * 1030 : sizeof(block_t)))
         return PROBER_STATUS_OVERFLOW;
     ap = p[4];
@@ -255,10 +331,14 @@ probex_status_t arm_stream_begin(const probex_session_t *session, const uint8_t 
     if (!vector)
         status = arm_dap_sample_begin(probex_load_le32(p), ap, address);
     else if (jtag) {
-        status = arm_jtag_timer_begin(ap, address, true);
+        status = stream_orun(false) ? arm_jtag_timer_begin(ap, address, true) : PROBER_STATUS_UNAVAILABLE;
+        if (status != PROBER_STATUS_OK && restore_orun)
+            (void)stream_orun(true);
         bypass = arm_jtag_sample_bypass();
     } else
         status = arm_dap_sample_banked_begin(probex_load_le32(p), ap, address);
+    if (single_fast)
+        interval = period_code ? 500U : (jtag ? 235U + 5U * bypass : 248U);
     if (status == PROBER_STATUS_OK)
         atomic_store(&running, true);
     return status;
@@ -282,7 +362,7 @@ void __attribute__((noinline)) arm_stream_run(void)
         /* The first post completes the preceding block. Never wait for USB
          * or overwrite an unconsumed block, even during host stalls. */
         const bool save = out - atomic_load(&consumed) < queue_depth;
-        block_t *b = blocks[out % queue_depth];
+        block_t *b = queue_block(out);
         if (save)
             b->first = first;
         else
@@ -315,7 +395,7 @@ void __attribute__((noinline)) arm_stream_run(void)
                  * in its slot so FIFO polling jitter cannot count as loss. */
                 if (!i && !first)
                     deadline = now + interval / 2;
-                late = (deadline - now) & mask;
+                late = period_code ? (deadline - now) & mask : 0;
                 pending = save ? (uint8_t *)&b[lanes-1].records[i][1] : scratch;
             }
             if (publish)
@@ -336,6 +416,8 @@ finish:
     const probex_status_t end = arm_dap_sample_end(ap, false);
     if (result == PROBER_STATUS_OK)
         result = end;
+    if (restore_orun && !stream_orun(true))
+        result = PROBER_STATUS_IO_FAULT;
     if (result == PROBER_STATUS_OK)
         atomic_store(&published, out);
     atomic_store(&running, false);

@@ -15,3 +15,4 @@ void arm_stream_run(void);
 void pico2_sample_start(bool jtag, bool bypass, const uint8_t *requests, unsigned lanes, unsigned interval, unsigned groups);
 probex_status_t pico2_sample_words(uint32_t *ticks, uint8_t *previous, uint8_t *lane, unsigned stride);
 void pico2_sample_stop(void);
+void pico2_wait_stats(uint8_t *dst);

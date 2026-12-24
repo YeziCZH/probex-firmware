@@ -329,7 +329,7 @@ stop:
     jmp stop            side 0
 
 ; Banked JTAG-DP APACC. TX fields: hold:12, request loop count:5,
-; three TDI/TMS pairs, data loop count:5. TDO sampled on
+; three TDI/TMS pairs, data loop count:5, idle minus one:4. TDO sampled on
 ; the falling edge. One optional bypass clock after the data word.
 .program mem_jtag
 .side_set 1
@@ -348,6 +348,8 @@ req:
     nop                 side 1 [1]
     in pins, 1          side 0
     jmp x-- req         side 0
+    ; Deliver ACK before Update-DR so software can queue a retry.
+    push block          side 0
     out x, 5            side 0
 bits:
     set pins, 0         side 0
@@ -362,12 +364,13 @@ update:
     nop                 side 1 [1]
     set pins, 0         side 0 [2]
     nop                 side 1 [1]
-    push block          side 0
-    ; Two real Run-Test/Idle clocks. Pad the remaining budget low.
+    ; Data autopushed after 32 bits. Discard optional bypass bit.
+    mov isr, null       side 0
+    out x, 4            side 0
+idle:
     nop                 side 0 [1]
     nop                 side 1 [1]
-    nop                 side 0 [2]
-    nop                 side 1 [1]
+    jmp x-- idle        side 0
 hold:
     jmp y-- hold        side 0
 .wrap

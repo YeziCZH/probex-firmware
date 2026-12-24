@@ -38,7 +38,7 @@ WCH 两种传输共用 PIO2 SM0，GP2 和 GP5 保持高阻。连接目标前先�
 - 单线 SDI 只用 GP3，开漏输出，GP4 保持高阻。支持接口复位、41 位常规帧、33 位旁路帧及 DATA0 批量传输。100 kHz 至 10 MHz 是脉宽基准，每位占 12 个基准周期，目标拉低 SWIO 时会延长。建议先用 1 MHz。仅靠板内弱上拉时，实测接 DSLogic 后释放到 1.5 V 约需 0.8 µs，会影响高速时的位判决。高速测试建议先确认目标侧上拉和波形，必要时在 GP3 和 3V3 之间加 2.2 kΩ 上拉。
 - 双线 RVSWD 使用 GP3 和 GP4。沿用公共层的 52 位短帧，另发停止时钟。支持普通及窄回复、奇偶校验、应答检查和 SDI 切换后的连接。时钟为 1 至 6、8、9、10、12、15、18、20、25、30 MHz，换向和状态阶段有额外等待。两种传输均支持 100 至 900 kHz 的 100 kHz 整数档以及 125、250、750 kHz。SDI 另支持 1 至 10 MHz 的整数档。
 
-CDC 默认 115200 8N1，打开 DTR 接收目标日志。UART 使用前台轮询，长时间扫描可能丢字节，无硬件流控。暂未启用 SPI、GPIO 隧道和硬件定时采样。
+CDC 默认 115200 8N1，打开 DTR 接收目标日志。UART 使用前台轮询，长时间扫描可能丢字节，无硬件流控。暂未启用 SPI 和 GPIO 隧道。
 
 ## 构建
 
@@ -144,7 +144,7 @@ the terminal frame or session reset. Check terminal status before using data.
 
 Core 1 issues posted reads on a 1500-cycle grid. Its private 150 MHz SysTick
 timestamps the software issue point, not the external clock edge. Core 0
-copies ready blocks into USB TX slots. If all 16 SRAM slots are occupied,
+copies ready blocks into USB TX slots. If all 64 single-word SRAM slots are occupied,
 sampling continues and discards a complete block, preserving sample indices.
 
 Successful stream bodies excluding opcode and status are distinguished by length.
@@ -183,8 +183,9 @@ of the first scan in the group, before publishing the prior block. This
 includes FIFO polling jitter and is not a physical pin timestamp. Reads are
 ordered by address, sequential, and not an atomic snapshot. The period is
 a request. Check terminal counters for overruns on the actual target.
-A JTAG WAIT terminates the stream with BUSY. Discard partial captures and
-reattach before retrying with a longer period. FIFO starvation or a blocked
+A JTAG WAIT retries the same read up to eight times. The probe temporarily
+disables DP ORUNDETECT and restores it at exit. Each WAIT increases IDLE
+up to 16 clocks. Every 24 successful scans reduce IDLE toward its minimum. FIFO starvation or a blocked
 RX push invalidates the capture. Target response latency and USB bandwidth
 both constrain the usable rate.
 
@@ -196,3 +197,29 @@ bytes, then a u32 CRC32 over the reconstructed single-lane raw block. Length
 1024 means 256 raw words. Shorter payloads use the first word, predictor,
 64 tag bytes and encoded changes as above. The 12-byte terminal counters
 are in groups. The original 14-byte command and responses are unchanged.
+
+### Encoding 3 for banked streams
+
+Use the same 16-byte body with encoding 3. For one selected word only,
+period code 1 requests 300 kS/s (500 cycles), and 0 runs freely with no
+added hold. Codes 5–10 retain their microsecond meaning. Free JTAG starts
+with six IDLE clocks to reduce WAIT on STM32F103. SWD and timed JTAG keep
+a minimum of two. Single-word streams buffer 64 blocks, multi-word streams
+16. USB throughput depends on compressibility.
+
+The response echoes the period code. Width 1 uses the nominal cycle count
+from the terminal frame. Width 0 encodes timestamps as steps starting from
+the header timestamp. A four-byte lane payload repeats one word. Predictor
+2 encodes steps following the first word and predictor byte. Other layouts
+match encoding 2.
+
+A step sequence contains a u32 reference increment, 128 bytes of nibbles
+and an exception list. For indices 1–255 use the low nibble for even indices
+and high for odd (index zero unused). Codes 0–14 add the increment plus
+code minus seven to the previous sample modulo 24 bits for timestamps or
+32 bits for values. Code 15 consumes the next absolute u32 exception.
+
+The 28-byte terminal body contains seven u32 fields in order, group count,
+discarded groups, missed periods (zero for free running), JTAG retries,
+maximum consecutive WAITs, peak IDLE clocks and nominal cycles per group.
+Measure free-running rate from consecutive timestamps, excluding index gaps.
