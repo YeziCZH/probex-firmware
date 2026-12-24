@@ -2,6 +2,7 @@
 #include "board_hal.h"
 #include "fgpio/fgpio_sdi.h"
 #include "scan.pio.h"
+#include "rvswd_pack.h"
 #include "scan_fifo.h"
 #include "wch_rvswd.h"
 #include "wch_sdi.h"
@@ -10,7 +11,8 @@
 static const pio_program_t *loaded;
 static unsigned offset;
 static volatile uint32_t rate;
-static bool narrow;
+static rv_encoder_t encoder;
+static unsigned rv_timeout_us;
 
 void pico2_wch_disconnect(void)
 {
@@ -159,7 +161,8 @@ probex_status_t probex_wch_rvswd_start(uint32_t hz, bool narrow_reply)
     if (!wch_rvswd_clock_supported(hz)) return PROBER_STATUS_INVALID_ARGUMENT;
     probex_status_t status = start(hz, false);
     if (status == PROBER_STATUS_OK) {
-        narrow = narrow_reply;
+        rv_prepare(&encoder, hz, narrow_reply);
+        rv_timeout_us = ticks_us(100, hz) + 100;
         pio_sm_set_enabled(pio2, SM, true);
     }
     return status;
@@ -170,47 +173,40 @@ void probex_wch_rvswd_stop(void)
     if (rate && loaded == &wch_rvswd_program) probex_board_debug_pins_release();
 }
 
-// 9 header clocks, 3 released, 2 prefix, 33 data/parity, 3 status, 3 stop.
-// Each phase starts on a word boundary. The first pair precedes the
-// narrow flag, leaving every following two-bit OUT aligned within a word.
-probex_status_t probex_wch_rvswd_run(const uint8_t *symbols, unsigned clocks, bool stop,
-                                     const uint32_t *write, wch_rvswd_capture_t *capture)
+// A completed frame has consumed the STOP descriptor, leaving the four
+// TX slots free. Start the header before expanding this frame's payload.
+probex_status_t __not_in_flash_func(probex_wch_rvswd_pio_short)(
+    uint8_t header, uint32_t data, bool early, wch_rvswd_capture_t *capture)
 {
-    if (!symbols || !capture || clocks != WCH_RVSWD_SHORT_FRAME_SLOTS || !stop)
-        return PROBER_STATUS_INVALID_ARGUMENT;
-    unsigned hz = rate;
-    if (!hz || loaded != &wch_rvswd_program) return PROBER_STATUS_NOT_CONFIGURED;
-    static const uint8_t lengths[] = {9, 3, 2, 33, 3, 3};
-    uint32_t tx[9] = {0}, rx[2];
-    unsigned word = 0, bit = 0, level = 0;
-    for (unsigned phase = 0; phase < sizeof(lengths); ++phase) {
-        unsigned count = lengths[phase];
-        // Allow 300 ns for turnaround. Give the weak pull-up 1.5 us
-        // before status, so an unconnected line returns an all-high ACK.
-        unsigned delay = phase == 4 ? (hz - 1) / 1000000 : (hz - 1) / 5000000;
-        if (!phase || phase == 5) delay = 0;
-        bool short_low = narrow && (phase == 4 || (phase == 3 && !write));
-        tx[word] = count | (delay << 6) | (short_low << 13);
-        for (unsigned i = 0; i < count; ++i, ++bit) {
-            unsigned symbol = bit < clocks ? symbols[bit] : 0;
-            if (symbol == WCH_RVSWD_PAYLOAD_BIT) {
-                if (!write || bit < 14 || bit > 45) return PROBER_STATUS_INVALID_ARGUMENT;
-                symbol = (*write >> (45 - bit)) & 1;
-            }
-            // Preserve the latch until OE drops, avoiding a low glitch.
-            bool drive = symbol != WCH_RVSWD_RELEASE;
-            if (drive) level = symbol;
-            unsigned pair = level | (drive << 1);
-            unsigned pos = i ? 12 + 2 * i : 11;
-            tx[word + pos / 32] |= pair << (pos % 32);
+    if (!rate || loaded != &wch_rvswd_program) return PROBER_STATUS_NOT_CONFIGURED;
+    if (probex_usb_protocol_reset_pending()) return PROBER_STATUS_CANCELLED;
+    bool write = header & 1u;
+    uint32_t first = encoder.header[header];
+    pio_sm_put(pio2, SM, first);
+    pio_sm_put(pio2, SM, rv_turnaround(&encoder, first));
+    pio_sm_put(pio2, SM, rv_prefix(&encoder, write, early));
+
+    uint32_t body[6];
+    rv_body(&encoder, write, data, early, body);
+    uint32_t deadline = time_us_32() + rv_timeout_us;
+    unsigned sent = 0;
+    // RX holds both words. Wait for the final push before reading either.
+    while (pio_sm_get_rx_fifo_level(pio2, SM) < 2) {
+        if (sent < 6 && !pio_sm_is_tx_fifo_full(pio2, SM)) {
+            pio_sm_put(pio2, SM, body[sent++]);
+            continue;
         }
-        word += (12 + 2 * count + 31) / 32;
+        if (!rate || probex_usb_protocol_reset_pending()) return PROBER_STATUS_CANCELLED;
+        if ((int32_t)(time_us_32() - deadline) >= 0) {
+            probex_board_debug_pins_release();
+            return PROBER_STATUS_TIMEOUT;
+        }
     }
-    probex_status_t status = exchange(tx, word + 1, rx, ticks_us(100, hz) + 100);
-    if (status != PROBER_STATUS_OK) return status;
-    capture->payload = (rx[0] << 14) | (rx[1] >> 7);
-    capture->tail = (rx[1] >> 3 & 15u) << 4;
-    return PROBER_STATUS_OK;
+    uint32_t high = pio_sm_get(pio2, SM);
+    uint32_t low = pio_sm_get(pio2, SM);
+    capture->payload = (high << 14) | (low >> 7);
+    capture->tail = (low >> 3 & 15u) << 4;
+    return rate && !probex_usb_protocol_reset_pending() ? PROBER_STATUS_OK : PROBER_STATUS_CANCELLED;
 }
 
 // Let the common layer issue checked DATA0, DATA1 and ABSTRACTCS frames.

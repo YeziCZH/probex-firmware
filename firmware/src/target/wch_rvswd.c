@@ -26,7 +26,14 @@ static bool s_release_read_early;
 static bool s_x315;
 #endif
 
-#ifndef PROBEX_WCH_PACKED_RVSWD
+#if defined(PROBEX_WCH_PIO)
+static probex_status_t rvswd_phased_exchange(uint8_t address, uint16_t header, uint32_t write_data,
+                                            bool write, wch_rvswd_capture_t *capture)
+{
+    (void)address;
+    return probex_wch_rvswd_pio_short((uint8_t)header, write_data, s_release_read_early, capture);
+}
+#elif !defined(PROBEX_WCH_PACKED_RVSWD)
 static void put_wire_value(uint8_t *symbols, unsigned bits, uint32_t value)
 {
     while (bits != 0U)
@@ -181,7 +188,7 @@ static probex_status_t rvswd_attach(uint32_t clock_hz, bool long_frame, bool nar
     if (status != PROBER_STATUS_OK)
         return status;
     s_long_frame = long_frame;
-#ifndef PROBEX_WCH_PACKED_RVSWD
+#if !defined(PROBEX_WCH_PACKED_RVSWD) && !defined(PROBEX_WCH_PIO)
     if (long_frame) {
         status = probex_wch_rvswd_run(NULL, 100U, true, NULL, NULL);
         if (status == PROBER_STATUS_OK)

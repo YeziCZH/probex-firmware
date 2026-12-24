@@ -478,6 +478,8 @@ gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-
     "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -DPROBEX_ENABLE_WCH=1 -DPROBEX_WCH_RVSWD_BURST=1 \
     tests/riscv_rvswd_burst_test.c src/target/riscv/riscv_dtm_batch.c -o "${WORK}/riscv_rvswd_burst_test"
 "${WORK}/riscv_rvswd_burst_test"
+gcc -std=c11 -Wall -Wextra -Werror tests/pico2_rvswd_pack_test.c -o "${WORK}/pico2_rvswd_pack_test"
+"${WORK}/pico2_rvswd_pack_test"
 gcc -std=c11 -Wall -Wextra -Werror "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
     -I "${FW_DIR}/boards/common" tests/spi_instance_test.c src/protocol/tunnel_spi.c -o "${WORK}/spi_instance_test"
 "${WORK}/spi_instance_test"
