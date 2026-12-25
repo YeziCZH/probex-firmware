@@ -19,11 +19,21 @@
 
 #define PROBER_USB_BUS_ID 0U
 
+#ifndef PROBER_USB_VENDOR_IN_EP
 #define PROBER_USB_VENDOR_IN_EP  0x81U
+#endif
+#ifndef PROBER_USB_VENDOR_OUT_EP
 #define PROBER_USB_VENDOR_OUT_EP 0x02U
+#endif
+#ifndef PROBER_USB_CDC_IN_EP
 #define PROBER_USB_CDC_IN_EP     0x83U
+#endif
+#ifndef PROBER_USB_CDC_OUT_EP
 #define PROBER_USB_CDC_OUT_EP    0x04U
+#endif
+#ifndef PROBER_USB_CDC_INT_EP
 #define PROBER_USB_CDC_INT_EP    0x85U
+#endif
 
 #define PROBER_USB_BULK_PACKET_SIZE_HS            512U
 #ifndef PROBER_USB_CDC_IN_BATCH_BYTES
