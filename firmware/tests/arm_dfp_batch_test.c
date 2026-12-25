@@ -771,7 +771,7 @@ static const unsigned offsets[] = {0U, 2U, 258U};
 
 bool arm_jtag_selected(void)
 {
-    return false;
+    return s_jtag_attached;
 }
 
 probex_status_t arm_jtag_memory(uint8_t ap, uint32_t address, unsigned words,
@@ -1033,8 +1033,173 @@ static void check_register_window(bool fused)
     sequences = false;
 }
 
+#ifdef PROBEX_ENABLE_ARM_NATIVE_DEBUG
+bool tunnel_riscv_debug_any_stream_active(void) { return false; }
+bool arm_jtag_dap_in_idle(void) { return s_jtag_state == JTAG_TAP_RUN_TEST_IDLE; }
+probex_status_t arm_jtag_core_begin(uint8_t ap, uint32_t address)
+{
+    (void)ap;
+    (void)address;
+    return PROBER_STATUS_UNAVAILABLE;
+}
+probex_status_t arm_jtag_core_end(uint8_t ap)
+{
+    (void)ap;
+    return PROBER_STATUS_UNAVAILABLE;
+}
+probex_status_t arm_jtag_core_read(unsigned offset, uint32_t *value, const uint8_t *selector)
+{
+    (void)offset;
+    (void)value;
+    (void)selector;
+    return PROBER_STATUS_UNAVAILABLE;
+}
+
+static void check_apv2_extensions(const probex_session_t *session)
+{
+    /* Non-secure debug on an M55 with integer MVE. Never issue the secure
+     * register write, but complete the remaining two reads in order. */
+    static const mem_step_t steps[] = {
+        {8, 0}, {2, 0x2ba03477}, {8, 1}, {2, 32},
+        {8, 0xdf0}, {15, 0x24770011}, {7, 0}, {6, 0},
+        {8, 0xd00}, {3, 0x42}, {6, 0},
+        {5, ARM_CORE_DHCSR}, {15, 0x30000}, {6, 0},
+        {5, ARM_CORE_CPUID}, {15, 0x410fd220}, {6, 0},
+        {5, ARM_CORE_PFR1}, {15, 0x10}, {6, 0},
+        {5, ARM_CORE_MVFR0}, {15, 0}, {6, 0},
+        {5, ARM_CORE_MVFR1}, {15, 0x100}, {6, 0},
+        {5, ARM_CORE_DCRDR}, {15, 0xfeed}, {6, 0},
+        {5, ARM_CORE_DCRSR}, {13, 0x23}, {6, 0},
+        {5, ARM_CORE_DHCSR}, {15, 0x30000}, {6, 0},
+        {5, ARM_CORE_DCRDR}, {15, 1}, {6, 0},
+        {5, ARM_CORE_DCRSR}, {13, 0x24}, {6, 0},
+        {5, ARM_CORE_DHCSR}, {15, 0x30000}, {6, 0},
+        {5, ARM_CORE_DCRDR}, {15, 0xff}, {6, 0},
+        {5, ARM_CORE_DCRDR}, {13, 0xfeed}, {6, 0},
+    };
+    const uint8_t body[32] = {0x40, 0x42, 0x0f, 0, 0, 0x83, 1, 0x22, 42, 0, 0, 0,
+                              0, 0x23, 0, 0, 0, 0, 0, 0x24};
+    const tunnel_frame_t request = {.body = body, .body_length = sizeof(body)};
+    reset_wire();
+    s_jtag_attached = s_jtag_v1 = true;
+    set_mem_steps(steps, sizeof(steps) / sizeof(*steps));
+    assert(handle_arm_core_register_batch(session, &request, &s_reply) == PROBER_STATUS_OK);
+    assert(s_reply.body[0] == 3 && s_reply.body[1] == PROBER_STATUS_UNAVAILABLE);
+    assert(!s_reply.body[6] && probex_load_le32(s_reply.body + 7) == 1);
+    assert(!s_reply.body[11] && probex_load_le32(s_reply.body + 12) == 0xff);
+    assert(s_mem_step == s_mem_steps_count && !s_starts && !s_stops);
+    reset_wire();
+}
+
+static void check_apv2_jtag_point(const probex_session_t *session)
+{
+    static const mem_step_t install[] = {
+        {8, 0}, {2, 0x2ba03477}, {8, 1}, {2, 48}, {8, 5}, {4, 1},
+        {8, 0xdf0}, {15, 0x24770011}, {7, 0}, {6, 0},
+        {8, 0xd00}, {3, 0x42}, {6, 0},
+        {5, ARM_CORE_CPUID}, {15, 0x410fd210}, {6, 0},
+        {5, ARM_CORE_DHCSR}, {15, 0x30000}, {6, 0},
+        {5, 0xe000ed30}, {15, 0}, {6, 0},
+        {5, 0xe0002000}, {15, 0x10000011}, {6, 0},
+        {5, 0xe0002008}, {15, 0}, {6, 0},
+        {5, 0xe0002008}, {13, 0x2001}, {6, 0},
+        {5, 0xe0002008}, {15, 0x2001}, {6, 0},
+    };
+    uint8_t body[28] = {11, 7, 0, 0, 0x40, 0x42, 0x0f, 0, 1, 0, 0, 0, 0, 0x20};
+    probex_store_le64(body + 16, UINT64_C(0x100000000));
+    body[24] = 1;
+    body[26] = 2;
+    tunnel_frame_t request = {.body = body, .body_length = sizeof(body)};
+    reset_wire();
+    s_jtag_attached = s_jtag_v1 = true;
+    set_mem_steps(install, sizeof(install) / sizeof(*install));
+    assert(tunnel_arm_native_handle(session, &request, &s_reply) == PROBER_STATUS_OK);
+    assert(s_reply.body[0] == 7 && !s_reply.body[1] && !s_reply.body[2]);
+    assert(probex_load_le32(s_reply.body + 28) == 1);
+    assert(s_mem_step == s_mem_steps_count && !s_starts && !s_stops);
+    body[1] = 9;
+    body[13] = 0;
+    request.body_length = 24;
+    body[20] = 0;
+    assert(tunnel_arm_native_handle(session, &request, &s_reply) == PROBER_STATUS_UNAVAILABLE);
+    body[20] = 1;
+    assert(tunnel_arm_native_handle(session, &request, &s_reply) == PROBER_STATUS_OK);
+    assert(s_reply.body[0] == 7 && s_reply.body_length == 32);
+    reset_wire();
+}
+
+static void check_core_apv2(const probex_session_t *session)
+{
+    /* One selection and CSW save/restore around a mixed read/write batch. */
+    static const mem_step_t steps[] = {
+        {8U, 0U}, {2U, 0x2ba03477U}, {8U, 1U}, {2U, 48U}, {8U, 5U}, {4U, 0x1234U},
+        {8U, 0x98765df0U}, {6U, 0U}, {15U, 0U}, {14U, 0x24770011U},
+        {7U, 0U}, {14U, 0U}, {6U, 0U}, {8U, 0x98765d00U}, {3U, 0U}, {14U, 0xc2000052U},
+        {6U, 0U}, {1U, 0xc2000042U}, {3U, 0U}, {14U, 0xc2000042U}, {6U, 0U},
+        {5U, ARM_CORE_DHCSR}, {15U, 0U}, {14U, 0x30000U}, {6U, 0U},
+        {5U, ARM_CORE_DCRDR}, {15U, 0U}, {14U, 0xbeefU}, {6U, 0U},
+        {5U, ARM_CORE_DCRSR}, {13U, 1U}, {14U, 0U}, {6U, 0U},
+        {5U, ARM_CORE_DHCSR}, {15U, 0U}, {14U, 0x30000U}, {6U, 0U},
+        {5U, ARM_CORE_DCRDR}, {15U, 0U}, {14U, 0xabcdU}, {6U, 0U},
+        {5U, ARM_CORE_DCRDR}, {13U, 42U}, {14U, 0U}, {6U, 0U},
+        {5U, ARM_CORE_DCRSR}, {13U, 0x10002U}, {14U, 0U}, {6U, 0U},
+        {5U, ARM_CORE_DHCSR}, {15U, 0U}, {14U, 0x30000U}, {6U, 0U},
+        {5U, ARM_CORE_DCRDR}, {13U, 0xbeefU}, {14U, 0U}, {6U, 0U},
+        {1U, 0xc2000052U}, {14U, 0U}, {6U, 0U},
+    };
+    uint8_t body[26] = {0x40, 0x42, 0x0f, 0, 0, 0x82, 0, 1, 0, 0, 0, 0, 1, 2, 42};
+    probex_store_le64(body + 18U, UINT64_C(0x123498765000));
+    tunnel_frame_t request = {.body = body, .body_length = sizeof(body)};
+    reset_wire();
+    body[4] = 1U;
+    assert(handle_arm_core_register_batch(session, &request, &s_reply) == PROBER_STATUS_INVALID_ARGUMENT);
+    body[4] = 0U;
+    body[18] = 1U;
+    assert(handle_arm_core_register_batch(session, &request, &s_reply) == PROBER_STATUS_INVALID_ARGUMENT);
+    body[18] = 0U;
+    --request.body_length;
+    assert(handle_arm_core_register_batch(session, &request, &s_reply) == PROBER_STATUS_LENGTH_MISMATCH);
+    ++request.body_length;
+    assert(!s_starts);
+    set_mem_steps(steps, sizeof(steps) / sizeof(*steps));
+    assert(handle_arm_core_register_batch(session, &request, &s_reply) == PROBER_STATUS_OK);
+    assert(s_reply.body_length == 11U && s_reply.body[0] == 2U && !s_reply.body[1] && !s_reply.body[6]);
+    assert(probex_load_le32(s_reply.body + 2U) == 0xabcdU);
+    assert(s_mem_step == s_mem_steps_count && !s_bus_open && s_stops == 1U);
+    reset_wire();
+    set_mem_steps(steps, sizeof(steps) / sizeof(*steps));
+    s_mem_failure = s_mem_steps_count - 1U;
+    s_mem_failure_valid = false;
+    assert(handle_arm_core_register_batch(session, &request, &s_reply) == PROBER_STATUS_IO_FAULT);
+    assert(s_mem_step == s_mem_steps_count && !s_bus_open);
+    reset_wire();
+}
+#endif
+
+static void test_core_selectors(void)
+{
+    for (unsigned i = 0x18U; i <= 0x1fU; ++i)
+        assert(arm_core_valid_selector(i));
+    assert(!arm_core_valid_selector(0x20U) && !arm_core_valid_selector(0x25U));
+    const arm_core_extensions_t nonsecure = {.mainline = true, .security = true};
+    assert(arm_core_selector_status(0x22U, 0, 0, &nonsecure) == PROBER_STATUS_UNAVAILABLE);
+    assert(arm_core_selector_status(0x23U, 0, 0, &nonsecure) == PROBER_STATUS_OK);
+    const arm_core_extensions_t full = {true, true, true};
+    const uint8_t selectors[] = {0x21U, 0x22U, 0x23U, 0x24U, 0x40U, 0x5fU};
+    for (unsigned i = 0; i < sizeof(selectors); ++i) {
+        const uint8_t sel = selectors[i];
+        assert(arm_core_valid_selector(sel));
+        assert(arm_core_selector_status(sel, 0U, 0x100U, &full) == PROBER_STATUS_OK);
+        assert(arm_core_selector_status(sel, 0x20U, 0U, &full) ==
+               (sel == 0x24U ? PROBER_STATUS_UNAVAILABLE : PROBER_STATUS_OK));
+        assert(arm_core_selector_status(sel, 0U, 0U, &full) ==
+               (sel == 0x22U || sel == 0x23U ? PROBER_STATUS_OK : PROBER_STATUS_UNAVAILABLE));
+    }
+}
+
 int main(void)
 {
+    test_core_selectors();
     check_transaction_limit();
     check_transactions();
     check_register_window(true);
@@ -1047,8 +1212,16 @@ int main(void)
     const tunnel_frame_t caps_request = {.opcode = ARM_OP_GET_DFP_CAPS};
     assert(handle_get_dfp_caps(&session, &caps_request, &s_reply) == PROBER_STATUS_OK);
     assert(s_reply.body_length == 12U && s_reply.body[0] == 1U && s_reply.body[1] == 16U);
+#ifdef PROBEX_ENABLE_ARM_NATIVE_DEBUG
+    assert(probex_load_le16(s_reply.body + 2U) == 0U && probex_load_le16(s_reply.body + 4U) == 0x7bdbU);
+    assert(probex_load_le16(s_reply.body + 6U) == 0xfef5U && probex_load_le32(s_reply.body + 8U) == 20000U);
+    check_core_apv2(&session);
+    check_apv2_jtag_point(&session);
+    check_apv2_extensions(&session);
+#else
     assert(probex_load_le16(s_reply.body + 2U) == 0U && probex_load_le16(s_reply.body + 4U) == 0x5bdbU);
     assert(probex_load_le16(s_reply.body + 6U) == 0xdef5U && probex_load_le32(s_reply.body + 8U) == 20000U);
+#endif
 
     assert(run(k_mixed, sizeof(k_mixed), 256U) == PROBER_STATUS_OK);
     check_prefix(3U, UINT16_MAX, 0U);

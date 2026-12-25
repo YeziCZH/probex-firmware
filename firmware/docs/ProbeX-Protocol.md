@@ -332,7 +332,7 @@ On **akaLink Lite** (profile 6), J103 pin 1 supplies the SN74LVC1T45 B side dire
 
 Callable immediately after `HELLO` without attaching to a target. Bit `kind - 1` in `cortex_m_links` / `rv32_links` maps to transport `kind` (e.g., `bit 0`=RISC-V JTAG, `bit 1`=cJTAG, `bit 2`=Arm SWD, `bit 3`=Arm JTAG, `bit 4`=WCH SDI, `bit 5`=WCH RVSWD).
 
-- **`cortex_m_actions`**: `bits 1–11` correspond to `Arm 0x0E` actions `1–11`.
+- **`cortex_m_actions`**: `bits 1–11` correspond to `Arm 0x0E` actions `1–11`. Bit 12 advertises the APv2 extensions in Section 7.4.
 - **`rv32_actions`**: `bits 0–6` correspond to `RISC-V 0x3A` actions `0–6`; `bits 7–11` correspond to base RISC-V opcodes `0x07` (hart status), `0x08` (halt), `0x09` (resume), `0x0A` (step), `0x0C` (wait stop). Bits 12–15 advertise STOP_SNAPSHOT (0x3C), WAIT_STOP_SNAPSHOT (0x3E), DM_READV (0x3B) and DM_WALK (0x3D), respectively. Only available JTAG, cJTAG and direct DM links qualify. Older firmware may omit these bits. Check the attached interface before using fused commands.
 
 ---
@@ -692,7 +692,9 @@ Requires a **halted** core. Supports `1–16` ordered mixed read/write items (`k
 | **Request** | `clock_hz:u32, ap:u8, count:u8` (6 B) + `count` × `[kind:u8, selector:u8, value:u32]` (6 B each; `value=0` for reads) |
 | **Response** | `count:u8` (1 B) + `count` × `[item_status:u8, value:u32]` (5 B each; `value=0` for writes and failed items) |
 
-- **Valid `selector` (`DCRSR.REGSEL`)**: `0x00–0x12` (`R0–R12, SP, LR, DebugReturnAddress, xPSR, MSP, PSP`), `0x14` (special mask registers), `0x21` (`FPSCR`), `0x40–0x5F` (`S0–S31`). Firmware reads `MVFR0` before executing; if no FPU is present, FP items return `UNAVAILABLE` without aborting subsequent integer items.
+- **Valid `selector` (`DCRSR.REGSEL`)**: `0x00–0x12` (`R0–R12, SP, LR, DebugReturnAddress, xPSR, MSP, PSP`), `0x14` (special mask registers), `0x18–0x1F` (Armv8-M banked stack pointers and limits), `0x21` (FPSCR), `0x22/0x23` (Secure/Non-secure special mask registers), `0x24` (VPR), `0x40–0x5F` (S0–S31, also 32-bit slices of Q0–Q7). Batches with FP or MVE items read MVFR0 and MVFR1 first. FPSCR and S registers require nonzero MVFR0[7:4] or MVFR1[11:8]. VPR requires nonzero MVFR1[11:8]. Unsupported items return `UNAVAILABLE` individually and the batch continues.
+- **Banked registers** are accessed only on recognized Armv8-M cores. Selectors `0x1E–0x1F` require the Main Extension. Other banked selectors require the Security Extension, and `0x1A–0x1D` and `0x22` also require `DHCSR.S_SDE=1`. On M23, `ID_PFR1` reads as zero, so only `S_SDE=1` confirms Security support. Unconfirmed capabilities return per-item `UNAVAILABLE`. Hardware privilege restrictions still apply.
+- **APv2**. Require native action bits 11 and 12. Set `ap=0`, set bit 7 of `count`, keep the item count in its low seven bits and append little-endian `base:u64` after the last item (Section 7.4). Replies contain the unflagged count. With bit 7 clear, all 256 APv1 indices retain their meaning.
 - **Context Safety**: Saves `DCRDR` before writes and restores it at batch end. On bus/timeout error, remaining items are marked `CANCELLED`. If `DCRDR` restoration fails, header `aux` reports the cleanup status with `ERROR` set while retaining per-item results in the body.
 
 <a id="563-arm-dfp-线上操作批处理arm-coresight-0x0a--0x0b"></a>
@@ -754,7 +756,7 @@ Runs over powered Arm SWD or attached Arm JTAG (in Run-Test/Idle) via an APv1 or
 
 #### Capability Query (`action = 0`, 1 B Request Body)
 
-Returns fixed **8 B**: `version:u8(1), tracked_cores:u8(8), tracked_points:u8(16), max_wait_ms:u8(20), actions:u32` (`actions` sets bits by action number, currently `bits 1–11`).
+Returns fixed **8 B**: `version:u8(1), tracked_cores:u8(8), tracked_points:u8(16), max_wait_ms:u8(20), actions:u32` (`actions` sets bits by action number, currently `bits 1–11`). Bit 12 advertises the APv2 extensions in Section 7.4.
 
 #### Transaction Request Header (16 B, Actions `1–9`) & Preflight Rules
 
@@ -780,17 +782,19 @@ Returns fixed **8 B**: `version:u8(1), tracked_cores:u8(8), tracked_points:u8(16
 | `4` Step | `16 B` | Inc non-zero | Same as Resume; keeps current `C_MASKINTS` | Single-steps with optional `stop_id` guard and waits for re-halt; assigns a new `stop_id` |
 | `5` Wait Halt | `16 B` | `0` | `option=1..20 ms, argument=last stop_id or 0` | Polls within budget until a new valid `stop_id` (`!= argument`) is observed, else `primary = TIMEOUT` |
 | `6` Inventory | `16 B` | `0` | `option=0, argument=0` | Reads `FP_CTRL`/`DEMCR`/`DWT_CTRL`; reports FPB/DWT slot counts & rev in `detail` |
-| `7` Install Point | `20 B` | Inc non-zero | `option=0, argument=address`, offset `16` appends `kind:u8, reserved:u8(0), span:u16` | `kind=1` FPB execute (`span=2`, 2B-aligned); `2/3/4` DWT R/W/RW (`span` non-zero power of 2, `span`-aligned). May temporarily halt core and auto-resumes only if halted by this call and cleanup passed |
+| `7` Install Point | `20 B` | Inc non-zero | `option=0, argument=address`, offset `16` appends `kind:u8, reserved:u8(0), span:u16` | `kind=1` FPB execute (`span=2`, 2B-aligned); `2/3/4` DWT R/W/RW (`span` non-zero power of 2, `span`-aligned). Armv8-M/v8.1-M uses one free data-address comparator for 1, 2 or 4 bytes. Larger aligned powers of two use adjacent lower and inclusive limit slots. The receipt identifies the lower slot. If no compatible pair is free, installation returns `RESOURCE_CONFLICT`. May temporarily halt core and auto-resumes only if halted by this call and cleanup passed |
 | `8` Remove Point | `16 B` | Inc non-zero | `option=0, argument=install token` | Verifies and restores pre-install comparator registers and borrowed enable bits |
 | `9` Cached Receipt | `16 B` | Orig `token` | `option=0, argument=0` (`ap` must match) | Read-only lookup of the latest 32 B mutating receipt; does not access target |
 
 #### Register snapshots and APv2 core operations
 
-Builds with native Arm debug advertise `0x00000FFE`. Operation 12 is nested under action 11 and has no separate capability bit.
+Native Arm debug builds advertise `0x00001FFE`. Bit 12 is an extension flag. Operation 12 remains nested under action 11 and requires only bit 11.
 
 Native command 0x0E advertises APv2 core operations with action bit 11. Its 24-byte body is [11, operation, wait_ms:u16, hz:u32, token:u32, argument:u32, base:u64], little endian. Supply the active DP’s 4 KiB aligned component base below 2^52. Operations use the original token and argument rules for status (1), halt (2), resume (3), step (4), wait (5), result (9) and step with registers (10). Operation 12 reads R0–R15 and xPSR from a halted core with wait, token and argument zero. Replies identify the inner operation. Both register operations use the snapshot layout below. RESULT requires the original base and token.
 
-Each request selects and validates the MEM-AP, preserves CSW security attributes, and restores a changed CSW on exit. Reserve (27 + 4 × N) × 512 clocks, with N = 68 for register snapshots and 16 otherwise. If the reservation exceeds 500 ms, the response would not fit, or capability bit 11 is absent, choose explicit APv2 transfers before execution. Breakpoints and mixed register writes retain their existing paths.
+With both bits 11 and 12 set, action 11 also accepts inventory (6), install (7) and remove (8). Append the existing four-byte point descriptor after the 24-byte header for install (28 bytes total). Remove and result require the original base. Bit 12 also enables APv2 batches in Section 7.2. JTAG bit 15 of `0x0A` still indicates WAIT recovery only.
+
+Each request selects and validates the MEM-AP, preserves CSW security attributes and restores a changed CSW on exit. Reserve (27 + 4 × N) × 512 clocks. Use N = 192 for install and remove, 68 for register snapshots, 7 + 3 × count for register batches and 16 otherwise. If the reservation exceeds 500 ms, the response would not fit or required capability bits are absent, choose explicit APv2 transfers before execution.
 
 Native command 0x0E action 10 (capability bit 10) steps once and returns a stopped register snapshot. Its request uses the STEP header and a new nonzero mutation token. On success the 32-byte receipt is followed by 17 little-endian 32-bit words (R0–R15, xPSR). A failure or cleanup error returns only the receipt. RESULT retrieves only the receipt, never the register block. Do not retry the step after an ambiguous response. Fall back to STEP and a register read only before issuing action 10.
 
@@ -802,7 +806,9 @@ Native command 0x0E action 10 (capability bit 10) steps once and returns a stopp
 | `4` | 4 | `token:u32` | Echoes request `token` |
 | `8` | 8 | `cpuid:u32, stop_id:u32` | `stop_id=0` means no confirmed halt; stays constant during one halt, increments on next halt after resume |
 | `16` | 12 | `dhcsr:u32, dfsr:u32, pc:u32` | Raw `DHCSR`/`DFSR` for halt-cause decoding; `pc` valid iff `flags bit 3=1` |
-| `28` | 4 | `detail:u32` | Action `6`: `[7:0]`=FPB count, `[15:8]`=FPB rev, `[23:16]`=DWT count, `bit 24`=DWT gated off; Action `7/8`: `[7:0]`=`kind`, `[15:8]`=`slot` |
+| `28` | 4 | `detail:u32` | Action `6`: `[7:0]`=FPB count, `[15:8]`=FPB rev, `[23:16]`=DWT count, `bit 24`=DWT gated off; Action `7/8`: `[7:0]`=`kind`, `[15:8]`=`slot`, `[30:16]`=observed DWT matches |
+
+On Armv8-M, reading FUNCTION clears MATCHED. Allocation checks for backward links from the following slot and skips unnecessary reads. For actions 7/8, `detail` bit `16+n` records MATCHED observed on active non-limit slot n during inspection or verification, including on allocation conflicts. A clear bit does not rule out a match. Debuggers sharing DWT must coordinate reads.
 
 - **Handle & `stop_id` Invalidation**: SWD `TARGETSEL` change, link re-attach, or session reset invalidates all tracked cores/points. An observed core reset (`S_RESET_ST`) or legacy register write (e.g., `0x09`) clears that core's `stop_id`. Hosts should remove their installed points before disconnecting.
 

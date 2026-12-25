@@ -456,6 +456,13 @@ gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-
     src/jtag/jtag_tap.c -o "${WORK}/arm_dfp_batch_test"
 "${WORK}/arm_dfp_batch_test"
 gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    -DPROBEX_ARM_MEM_PIPELINE=1 -DPROBEX_ENABLE_ARM_NATIVE_DEBUG=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
+    tests/arm_dfp_batch_test.c src/target/arm_dap.c src/protocol/tunnel_arm_native.c src/jtag/jtag_tap.c -o "${WORK}/arm_core_apv2_test"
+"${WORK}/arm_core_apv2_test"
+gcc -DPROBEX_ENABLE_ARM=1 -DPROBEX_ENABLE_ARM_NATIVE_DEBUG=1 -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
+    "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_native_dwt_test.c -o "${WORK}/arm_native_dwt_test"
+"${WORK}/arm_native_dwt_test"
+gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
     -DPROBEX_ARM_MEM_PIPELINE=1 "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" tests/arm_jtag_batch_state_test.c src/target/arm_jtag.c \
     src/jtag/jtag_tap.c -o "${WORK}/arm_jtag_batch_state_test"
 "${WORK}/arm_jtag_batch_state_test"
