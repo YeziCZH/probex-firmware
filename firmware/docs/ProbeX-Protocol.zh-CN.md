@@ -328,7 +328,7 @@ stateDiagram-v2
 
 无需附接目标即可调用。`cortex_m_links` 与 `rv32_links` 的第 `kind - 1` 位对应 4.3 节传输编号（如 `bit 2`=Arm SWD、`bit 3`=Arm JTAG、`bit 0`=RISC-V JTAG、`bit 1`=RISC-V cJTAG、`bit 4`=WCH SDI、`bit 5`=WCH RVSWD）。
 
-- **`cortex_m_actions`**：`bits 1–9` 对应 `Arm 0x0E` 的 `action 1–9`（停机快照、停核、带 stop ID 校验恢复/单步、等待停机、FPB/DWT 查询、安装/清除点位、查最近回执）。
+- **`cortex_m_actions`**：`bits 1–11` 对应 `Arm 0x0E` 的 `action 1–11`（停机快照、停核、带 stop ID 校验恢复/单步、等待停机、FPB/DWT 查询、安装/清除点位、查最近回执、单步带快照与 APv2 核调试）。
 - **`rv32_actions`**：`bits 0–6` 对应 `RISC-V 0x3A` 的 `action 0–6`；`bits 7–11` 依次对应基础 RISC-V 命令 `0x07`（核心状态）、`0x08`（停核）、`0x09`（恢复）、`0x0A`（单步）、`0x0C`（等待停核）。 位 12–15 依次表示 STOP_SNAPSHOT (0x3C)、WAIT_STOP_SNAPSHOT (0x3E)、DM_READV (0x3B)、DM_WALK (0x3D)。仅列出可用的 JTAG、cJTAG 和支持直接 DM 的链路。旧固件可能省略这些位，使用融合命令前应检查已连接接口的能力。
 
 ---
@@ -746,11 +746,11 @@ WCH 主机按接口能力位启用原生事务和停机采集（位 60–63）�
 
 ### 7.4 Cortex-M 原生调试事务（`0x0E`）
 
-在已供电的 Arm SWD 或已附接的 Arm JTAG（须处于 Run-Test/Idle）上工作，通过所选 APv1 MEM-AP 访问目标核心标准 PPB 与 `CPUID`（多核可分别指定不同 `ap`）。由 `Arm 0x0A` bit 13 与 `Control 0x2A` 公布。
+在已供电的 Arm SWD 或已附接的 Arm JTAG（须处于 Run-Test/Idle）上工作，通过所选 APv1 或 APv2 MEM-AP 访问目标核心标准 PPB 与 `CPUID`（多核可分别指定不同 `ap`）。由 `Arm 0x0A` bit 13 与 `Control 0x2A` 公布。
 
 #### 能力查询（`action = 0`，请求 Body 1 B）
 
-返回固定 **8 B**：`version:u8(1), tracked_cores:u8(8), tracked_points:u8(16), max_wait_ms:u8(20), actions:u32`（`actions` 按动作编号置位，当前为 `bits 1–9`）。
+返回固定 **8 B**：`version:u8(1), tracked_cores:u8(8), tracked_points:u8(16), max_wait_ms:u8(20), actions:u32`（`actions` 按动作编号置位，当前为 `bits 1–11`）。
 
 #### 事务请求头（16 B，动作 `1–9`）与外层校验
 
@@ -779,6 +779,16 @@ WCH 主机按接口能力位启用原生事务和停机采集（位 60–63）�
 | `7` 安装点位 | `20 B` | 递增非零 | `option=0, argument=目标地址`，偏移 `16` 追加 `kind:u8, reserved:u8(0), span:u16` | `kind=1` 为 FPB 取指（`span=2` 且地址 2B 对齐）；`2/3/4` 为 DWT 读/写/读写（`span` 为非零 2 的幂次且地址按 `span` 对齐）。必要时临时停核，仅由本次停核且清理通过时自动恢复 |
 | `8` 清除点位 | `16 B` | 递增非零 | `option=0, argument=安装时的 token` | 核对并恢复安装前保存的比较器寄存器值；支持释放借用的使能位 |
 | `9` 查缓存回执 | `16 B` | 原 `token` | `option=0, argument=0`（`ap` 须匹配） | 仅读取最近一次变更的 32 B 缓存回执，不访问目标硬件 |
+
+#### 寄存器快照与 APv2 核调试
+
+在启用 Arm 原生调试的配置中，动作掩码为 `0x00000FFE`。动作 12 仅为动作 11 的内部操作，不单独声明能力位。
+
+原生命令 0x0E 的动作能力位 11 表示支持 APv2 核调试。请求体为 24 字节小端格式 [11, 操作, wait_ms:u16, hz:u32, token:u32, argument:u32, base:u64]。基址属于当前 DP，按 4 KiB 对齐且小于 2^52。状态（1）、暂停（2）、恢复（3）、单步（4）、等待（5）、查询回执（9）和单步带快照（10）沿用原操作的令牌与参数规则。操作 12 在内核暂停时读取 R0–R15 和 xPSR，等待时间、令牌及参数均为零。回包标识内部操作，两种快照均使用下文格式。查询回执必须提供原基址与令牌。
+
+每个请求独立选择并校验 MEM-AP，保留 CSW 安全属性，结束时恢复改动过的 CSW。传输预留 (27 + 4 × N) × 512 个时钟周期，快照取 N = 68，其他操作取 16。若预留时间超过 500 ms、回包空间不足或固件未声明能力位 11，主机在执行前改用显式 APv2 访问。断点与混合寄存器写入沿用既有路径。
+
+原生命令 0x0E 的动作 10（能力位 10）执行一次单步并返回停止时的寄存器快照。请求沿用 STEP 头部，使用新的非零操作令牌。成功时，32 字节回执后附 17 个小端 32 位字（R0–R15、xPSR）。执行或清理失败时仅返回回执。RESULT 也仅查询回执。响应不确定时禁止重发单步。只有在发出动作 10 之前才能回退到分开的单步和寄存器读取。
 
 #### 事务回执布局（固定 32 B）
 

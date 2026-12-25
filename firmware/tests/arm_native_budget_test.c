@@ -4,6 +4,20 @@
 
 int main(void)
 {
+    assert(tunnel_arm_native_actions() == 0xffeU);
+    uint8_t body[24] = {ARM_NATIVE_APV2, ARM_NATIVE_STEP_REGS};
+    tunnel_frame_t frame = {.body = body, .body_length = sizeof(body)};
+    probex_store_le64(body + 16, UINT64_C(0x100009000));
+    assert(valid_request(ARM_NATIVE_STEP_REGS, 0, 1, 0, &frame));
+    assert(!valid_request(ARM_NATIVE_STEP_REGS, 0, 0, 0, &frame));
+    assert(valid_request(ARM_NATIVE_READ_REGS, 0, 0, 0, &frame));
+    assert(!valid_request(ARM_NATIVE_INSTALL, 0, 1, 0, &frame));
+    body[16] = 1;
+    assert(!valid_request(ARM_NATIVE_STEP_REGS, 0, 1, 0, &frame));
+    body[16] = 0;
+    frame.body_length = 16;
+    assert(!valid_request(ARM_NATIVE_STEP_REGS, 0, 1, 0, &frame));
+
     const uint8_t actions[] = {ARM_NATIVE_INSTALL, ARM_NATIVE_REMOVE};
     for (unsigned i = 0U; i < sizeof(actions); ++i) {
         assert(native_budget_ms(actions[i], 0U, 100000U, true) == 160U);
