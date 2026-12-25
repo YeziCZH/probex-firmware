@@ -11,6 +11,11 @@ if(PROBEX_PORT STREQUAL "rp2350")
     return()
 endif()
 
+if(PROBEX_PORT STREQUAL "ag32")
+    include(ports/ag32/ag32.cmake)
+    return()
+endif()
+
 if(NOT PROBEX_PORT STREQUAL "hpm")
     project(${APP_NAME}_core VERSION ${PROBEX_VERSION} LANGUAGES C)
 

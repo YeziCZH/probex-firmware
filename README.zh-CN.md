@@ -34,6 +34,8 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 | **Arm SRAM 读写与 RTT** | 30 MHz | SWD **2.32 / 2.31 MB/s** · JTAG **2.00 / 1.99 MB/s** | SWD SEGGER RTT 达 **2.01 / 1.96 MB/s**（上/下行） |
 | **Pico 2 · USB FS · SRAM 读 / 写** | 30 MHz | SWD **1.069 / 0.881 MB/s** · JTAG **1.069 / 0.880 MB/s** | STM32F103ZET6，4 KiB，双请求队列，含 USB 往返 |
 | **Pico 2 · USB FS · 定时采样** | 30 MHz | SWD **200 kSa/s** · JTAG **250 kSa/s** | 单个 32 位变量，每档近 600 万点，零丢样 |
+| **AG32 FPGA · USB FS · SRAM 读 / 写** | 20 MHz | SWD **1.017 / 0.905 MB/s** · JTAG **1.020 / 0.905 MB/s** · RVSWD **622 / 625 kB/s** | 单核 `AG32VF407` + 片上 1,576-LUT FPGA（`STM32F103ZET6` / `CH32V467`），含 USB 往返 |
+| **AG32 FPGA · USB FS · 硬件定频采样（`0x10`）** | 20 MHz | SWD **200 kSa/s** 无损未压缩（**0.00 ns** 硬件网格抖动）· 自适应可达 **300 kSa/s** | 80 MHz FPGA 硬件自主循环 + 512w M9K FIFO（目标 64 MHz DWT 实测标准差 `12.5 ns`，零丢样） |
 | **RISC-V 内存与 RTT** | 30 MHz | 4 线 JTAG **1.85 / 1.82 MB/s** · cJTAG **627 / 628 kB/s** | 4 线 JTAG SEGGER RTT 达 **1.47 / 1.49 MB/s**（上/下行） |
 | **WCH QingKe 调试** | 24 MHz / 10 MHz | RVSWD **700.6 kB/s**（CH32X315）· SDI **76.6 kB/s** | 支持同会话 SDI → RVSWD 切换 |
 | **16 寄存器批量快照** | 30 MHz | Arm SWD **518 µs** · Arm JTAG **517 µs** · RISC-V JTAG **584–632 µs** | Arm 数据为 akaLink Lite 单批读取 Cortex-M R0–R15 的中位耗时 |
@@ -49,6 +51,7 @@ ProbeX 把这些能力集成到一台探针上，通过一根 USB 线连接上�
 | **ProbeX OB**（`HPM5100EVKRevB`） | RISC-V JTAG / cJTAG、UART | 板载调试器，TinyUF2 |
 | **akaLink Lite** | 六种调试接口、nRESET、UART | UART 与 TDI/TDO 共用引脚，TinyUF2 |
 | [**Raspberry Pi Pico 2 (RP2350)**](firmware/ports/rp2350/README.md) | Arm SWD / JTAG、RISC-V JTAG / cJTAG、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0，USB 全速 · BOOTSEL，独立 UF2 |
+| [**AGM AG32（`AG32VF303` / `VF407` / `VH407`）**](firmware/ports/ag32/README.zh-CN.md) | Arm SWD / JTAG、RISC-V JTAG、WCH SDI / RVSWD | 固定 3.3 V，nRESET、UART0、I2C0，USB 全速 · 片上 2K-LUT FPGA（支持 0-LUT GPIO 自动降级），`L100`/`L48`/`Q32` 单文件 `.bin` |
 
 ## 用 Pico 2 做调试器
 
@@ -57,6 +60,14 @@ Pico 2 是 ProbeX 首款 **USB 全速（12 Mbit/s）** 探针。调试一块 3.3
 1. 从[发布页](https://github.com/probex-embedded/probex-firmware/releases)下载 `ProbeX-Pico2-RP2350.uf2` 和同名的 `.sha256` 校验文件。
 2. 按住 BOOTSEL 接入 USB，松开按键，把 UF2 拖到新出现的启动盘。重启后，电脑会识别出 **ProbeX Pico 2**。
 3. 给目标板单独供电，接好共地线，GP3 接 SWDIO，GP4 接 SWCLK。[查看 JTAG、WCH 和串口接线](firmware/ports/rp2350/README.md#接线)。
+
+## 用 AG32 做片上 FPGA 加速调试器
+
+AG32（`AG32VF303` / `AG32VF407` / `AG32VH407`，同为 `AGRV2K` die）将单核 RV32IMAFC MCU 与 2,112-LUT / 4-M9K 片上 FPGA 合封一体。仓库已内置 **LQFP100（`L100`）**、**LQFP48（`L48`）**、**QFN32（`Q32`）** 三封装预编译比特流并直接打包进单文件 `probex.bin`——**无需安装 AGM Supra**。
+
+1. 按芯片封装下载或编译对应 `probex.bin`（`-DAG32_PACKAGE=l100|l48|q32`，体积约 204 KiB，可直接装入 `256 KiB` Flash 的 `AG32VF303`）。
+2. 用 `probe-rs` 或 `openocd` 烧写至 `0x80000000`。冷启动后 MCU 自动解压加载片上 FPGA 比特流，电脑即识别出 **ProbeX AG32 FPGA**（序列号 `PXAG-...`）。
+3. 无需安装 Supra 即可在纯 C 中通过 `PIN_MUX` 任意重映射 8 个调试引脚，或切换 `-DAG32_BITSTREAM_MODE=gpio-allpins` 启用 0-LUT 200 MHz ITIM GPIO 降级引擎。详见 [AG32 接线、构建、换脚与 `0x10` 指南](firmware/ports/ag32/README.zh-CN.md)（[English](firmware/ports/ag32/README.md)）及 [开源 FPGA RTL 说明](fpga/ag32_fpga/README.md)。
 
 ## HPM 快速开始
 
@@ -69,6 +80,7 @@ Pico 2 是 ProbeX 首款 **USB 全速（12 Mbit/s）** 探针。调试一块 3.3
 在 [Build firmware](https://github.com/probex-embedded/probex-firmware/actions/workflows/firmware.yml) 里选择分支，点击 **Run workflow**。构建完成后，在 **Artifacts** 里按板型下载，解压后运行 `sha256sum -c *.sha256`。
 
 - **Pico 2** 选 `ProbeX-Pico2-RP2350`，里面是可直接刷写的 UF2 和校验文件。
+- **AG32（Linux + Windows 双平台 CI）** 选 `ProbeX-AG32-*`，在 `ubuntu-24.04` 与 `windows-latest` 上同步构建 `l100`、`l48`、`q32`（FPGA 模式）与 `l100`（`gpio-allpins` 0-LUT 模式）并校验 `<= 256 KiB` Flash、`<= 12 KiB` ITIM 与 `.text.sram` 映射。
 - **HPM53xx** 选 `ProbeX-HPM53xx-…-images`，镜像包内有 7 个应用镜像、4 个引导程序和逐文件校验清单。
 
 PR 和主分支上的固件改动会自动构建，产物保留 30 天。推送新的 `vMAJOR.MINOR.PATCH` 标签后，工作流会用标签中的版本号构建固件，并将 Pico 2 UF2、HPM 镜像包和各自的校验文件发布到 GitHub Releases。

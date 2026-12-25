@@ -1,0 +1,7 @@
+# Vivado xsim / AGM Supra local build artifacts
+sim/build_xsim/
+*.jou
+*.log
+*.pb
+*.wdb
+xsim.dir/
