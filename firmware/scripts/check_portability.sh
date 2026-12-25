@@ -374,7 +374,8 @@ if [[ -d "${CHERRYUSB_DIR}" ]]; then
         -DPROBEX_ENABLE_ARM=1 -DPROBEX_ENABLE_ARM_NATIVE_DEBUG=1 -DPROBEX_ENABLE_RV32_NATIVE_DEBUG=1 -DPROBEX_USE_SCAN_OVERLAY=0 \
         -DPROBEX_USB_PORT_CONFIG_HEADER=\"probex_usb_port_config.h\" \
         "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" -I "${WORK}" "${USB_INCS[@]}" \
-        src/protocol/tunnel_arm_native.c tests/native_debug_caps_test.c -o "${WORK}/native_debug_caps_test"
+        src/protocol/tunnel_arm_native.c src/protocol/riscv/tunnel_rv32_native.c \
+        tests/native_debug_caps_test.c -o "${WORK}/native_debug_caps_test"
     "${WORK}/native_debug_caps_test"
     gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-sections \
         -DPROBEX_ENABLE_ARM=0 -DPROBEX_ENABLE_WCH=0 -DPROBEX_ENABLE_CJTAG=1 -DPROBEX_ENABLE_RISCV=1 \

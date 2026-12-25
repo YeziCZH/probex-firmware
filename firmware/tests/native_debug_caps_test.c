@@ -9,11 +9,6 @@ bool debug_transport_type_available(debug_transport_type_t type)
     return (links & (1U << (type - 1U))) != 0U;
 }
 
-uint32_t tunnel_rv32_native_actions(void)
-{
-    return 0x7fU;
-}
-
 int main(void)
 {
     probex_session_t session = {.hello_complete = true, .host_max_rx_body = 12U};

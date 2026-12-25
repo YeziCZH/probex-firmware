@@ -45,6 +45,14 @@ def smoke(dev):
     info = request(dev, 5, 0x0B)
     if info[:2] != bytes([1, 7]) or len(info) != 5 + sum(info[2:5]):
         raise RuntimeError("unexpected Pico 2 firmware profile")
+    # GET_NATIVE_DEBUG_CAPS works without a target. Check all four RV32
+    # transports and all native, run-control and DM inspection actions.
+    caps = request(dev, 0x103, 0x2A)
+    if len(caps) != 12 or caps[0] != 1:
+        raise RuntimeError(f"unexpected native debug capability reply: {caps.hex()}")
+    rv_links, rv_actions = struct.unpack_from("<B5xI", caps, 2)
+    if (rv_links & 0x33) != 0x33 or (rv_actions & 0xFFFF) != 0xFFFF:
+        raise RuntimeError(f"missing Pico 2 RV32 debug capabilities: {caps.hex()}")
     print(dev.serial_number, info[5:5 + info[2]].decode(), "USB smoke passed")
 
 

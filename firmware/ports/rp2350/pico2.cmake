@@ -46,7 +46,8 @@ set(probex_build_cjtag_max_hz 30000000)
 configure_file(cmake/probex_build_info.h.in generated/probex_build_info.h @ONLY)
 
 set(port_sources boards/pico2/board_profile.c boards/pico2/wire.c boards/pico2/cjtag.c boards/pico2/wch.c
-    ports/rp2350/pal.c ports/rp2350/cdc.c src/protocol/tunnel_arm_native.c)
+    ports/rp2350/pal.c ports/rp2350/cdc.c src/protocol/tunnel_arm_native.c
+    src/protocol/riscv/tunnel_rv32_native.c)
 set_source_files_properties(${port_sources} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
 add_executable(probex ${PROBEX_CORE_C_SOURCES} ${PROBEX_PORTABLE_MEM_SOURCE}
     boards/common/swd_wire.c ${port_sources}
@@ -58,6 +59,7 @@ target_compile_definitions(probex PRIVATE
     PROBEX_ENABLE_CJTAG=1 PROBEX_ENABLE_WCH=1 PROBEX_WCH_SDI_NATIVE_CLOCK=1 PROBEX_WCH_PIO=1 PROBEX_USE_SCAN_OVERLAY=0
     PROBEX_JTAG_UNALIGNED_BURST=1 PROBEX_SBA_REGION_INCREMENT=1
     PROBEX_ENABLE_ARM_NATIVE_DEBUG=1 PROBEX_ARM_MEM_PIPELINE=1
+    PROBEX_ENABLE_RV32_NATIVE_DEBUG=1
     # The RP DCD delivers individual FS packets. Buffer a maximum frame
     # while the preceding command is still driving the debug port.
     PROBEX_USB_ARM_HANDOFF=1 PROBEX_USB_OUT_PACKET_BYTES=64U PROBER_USB_RX_QUEUE_BUFFER_COUNT=130U
@@ -69,10 +71,11 @@ if(PROBEX_PICO2_ARM_WORKER)
     target_compile_definitions(probex PRIVATE PROBEX_ARM_WORKER=1 PICO_CORE1_STACK_SIZE=0)
     target_link_libraries(probex PRIVATE pico_multicore)
     set_source_files_properties(ports/rp2350/arm_worker.c ports/rp2350/arm_stream.c PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
-    add_custom_command(TARGET probex POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:probex>
-                -P "${CMAKE_CURRENT_LIST_DIR}/check_worker.cmake" VERBATIM)
 endif()
+add_custom_command(TARGET probex POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -DNM=${CMAKE_NM} -DELF=$<TARGET_FILE:probex>
+            -DARM_WORKER=${PROBEX_PICO2_ARM_WORKER}
+            -P "${CMAKE_CURRENT_LIST_DIR}/check_worker.cmake" VERBATIM)
 pico_generate_pio_header(probex ${CMAKE_CURRENT_SOURCE_DIR}/boards/pico2/scan.pio)
 pico_add_extra_outputs(probex)
 
