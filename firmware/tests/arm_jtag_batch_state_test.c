@@ -341,6 +341,7 @@ int main(void)
     assert(arm_jtag_mem_scan(0x20000004U, true, &value) == PROBER_STATUS_IO_FAULT);
     assert(s_reads == reads + 2U && !(s_ctrl & 0x20U));
 #endif
+
     /* STICKYERR takes precedence over a simultaneous overrun. */
     assert(arm_jtag_core_begin(2U, 0xe000edf0U) == PROBER_STATUS_OK);
     s_wait_op = 1U;

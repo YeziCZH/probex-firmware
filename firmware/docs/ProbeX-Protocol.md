@@ -332,7 +332,7 @@ On **akaLink Lite** (profile 6), J103 pin 1 supplies the SN74LVC1T45 B side dire
 
 Callable immediately after `HELLO` without attaching to a target. Bit `kind - 1` in `cortex_m_links` / `rv32_links` maps to transport `kind` (e.g., `bit 0`=RISC-V JTAG, `bit 1`=cJTAG, `bit 2`=Arm SWD, `bit 3`=Arm JTAG, `bit 4`=WCH SDI, `bit 5`=WCH RVSWD).
 
-- **`cortex_m_actions`**: `bits 1–9` correspond to `Arm 0x0E` actions `1–9`.
+- **`cortex_m_actions`**: `bits 1–11` correspond to `Arm 0x0E` actions `1–11`.
 - **`rv32_actions`**: `bits 0–6` correspond to `RISC-V 0x3A` actions `0–6`; `bits 7–11` correspond to base RISC-V opcodes `0x07` (hart status), `0x08` (halt), `0x09` (resume), `0x0A` (step), `0x0C` (wait stop). Bits 12–15 advertise STOP_SNAPSHOT (0x3C), WAIT_STOP_SNAPSHOT (0x3E), DM_READV (0x3B) and DM_WALK (0x3D), respectively. Only available JTAG, cJTAG and direct DM links qualify. Older firmware may omit these bits. Check the attached interface before using fused commands.
 
 ---
@@ -750,11 +750,11 @@ Layout: `version:u8(1), max_ops:u8(16), reserved:u16(0), swd_flags:u16, jtag_fla
 
 ### 7.4 Cortex-M Native Debug Transactions (`0x0E`)
 
-Runs over powered Arm SWD or attached Arm JTAG (in Run-Test/Idle) via an APv1 MEM-AP accessing standard core PPB and `CPUID` registers (multiple cores may use distinct APs). Advertised by `Arm 0x0A` bit 13 and `Control 0x2A`.
+Runs over powered Arm SWD or attached Arm JTAG (in Run-Test/Idle) via an APv1 or APv2 MEM-AP accessing standard core PPB and `CPUID` registers (multiple cores may use distinct APs). Advertised by `Arm 0x0A` bit 13 and `Control 0x2A`.
 
 #### Capability Query (`action = 0`, 1 B Request Body)
 
-Returns fixed **8 B**: `version:u8(1), tracked_cores:u8(8), tracked_points:u8(16), max_wait_ms:u8(20), actions:u32` (`actions` sets bits by action number, currently `bits 1–9`).
+Returns fixed **8 B**: `version:u8(1), tracked_cores:u8(8), tracked_points:u8(16), max_wait_ms:u8(20), actions:u32` (`actions` sets bits by action number, currently `bits 1–11`).
 
 #### Transaction Request Header (16 B, Actions `1–9`) & Preflight Rules
 
@@ -783,6 +783,16 @@ Returns fixed **8 B**: `version:u8(1), tracked_cores:u8(8), tracked_points:u8(16
 | `7` Install Point | `20 B` | Inc non-zero | `option=0, argument=address`, offset `16` appends `kind:u8, reserved:u8(0), span:u16` | `kind=1` FPB execute (`span=2`, 2B-aligned); `2/3/4` DWT R/W/RW (`span` non-zero power of 2, `span`-aligned). May temporarily halt core and auto-resumes only if halted by this call and cleanup passed |
 | `8` Remove Point | `16 B` | Inc non-zero | `option=0, argument=install token` | Verifies and restores pre-install comparator registers and borrowed enable bits |
 | `9` Cached Receipt | `16 B` | Orig `token` | `option=0, argument=0` (`ap` must match) | Read-only lookup of the latest 32 B mutating receipt; does not access target |
+
+#### Register snapshots and APv2 core operations
+
+Builds with native Arm debug advertise `0x00000FFE`. Operation 12 is nested under action 11 and has no separate capability bit.
+
+Native command 0x0E advertises APv2 core operations with action bit 11. Its 24-byte body is [11, operation, wait_ms:u16, hz:u32, token:u32, argument:u32, base:u64], little endian. Supply the active DP’s 4 KiB aligned component base below 2^52. Operations use the original token and argument rules for status (1), halt (2), resume (3), step (4), wait (5), result (9) and step with registers (10). Operation 12 reads R0–R15 and xPSR from a halted core with wait, token and argument zero. Replies identify the inner operation. Both register operations use the snapshot layout below. RESULT requires the original base and token.
+
+Each request selects and validates the MEM-AP, preserves CSW security attributes, and restores a changed CSW on exit. Reserve (27 + 4 × N) × 512 clocks, with N = 68 for register snapshots and 16 otherwise. If the reservation exceeds 500 ms, the response would not fit, or capability bit 11 is absent, choose explicit APv2 transfers before execution. Breakpoints and mixed register writes retain their existing paths.
+
+Native command 0x0E action 10 (capability bit 10) steps once and returns a stopped register snapshot. Its request uses the STEP header and a new nonzero mutation token. On success the 32-byte receipt is followed by 17 little-endian 32-bit words (R0–R15, xPSR). A failure or cleanup error returns only the receipt. RESULT retrieves only the receipt, never the register block. Do not retry the step after an ambiguous response. Fall back to STEP and a register read only before issuing action 10.
 
 #### Transaction Receipt Layout (Fixed 32 B)
 
