@@ -3,11 +3,11 @@ name: Build firmware
 
 on:
   pull_request:
-    paths: ['firmware/**', '.github/workflows/firmware.yml', '.github/RELEASE_NOTES.md', 'LICENSE']
+    paths: ['firmware/**', 'fpga/ag32_fpga/**', '.github/workflows/firmware.yml', '.github/RELEASE_NOTES.md', 'LICENSE']
   push:
     branches: [main]
     tags: ['v*']
-    paths: ['firmware/**', '.github/workflows/firmware.yml', '.github/RELEASE_NOTES.md', 'LICENSE']
+    paths: ['firmware/**', 'fpga/ag32_fpga/**', '.github/workflows/firmware.yml', '.github/RELEASE_NOTES.md', 'LICENSE']
   workflow_dispatch:
 
 permissions:
@@ -177,6 +177,110 @@ jobs:
         with:
           name: ProbeX-Pico2-RP2350
           path: dist/ProbeX-Pico2-RP2350.uf2*
+          if-no-files-found: error
+          retention-days: 30
+
+  ag32:
+    name: Build AG32 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Check out AgRV SDK
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: OS-Q/framework-agrv_sdk
+          ref: 3c729cb4745330e8cd1c9aac48c73bdf997fc9b0
+          path: .ag32-sdk
+          persist-credentials: false
+
+      - name: Check out CherryUSB
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          repository: cherry-embedded/CherryUSB
+          ref: b6076abe8b1ebd38416ceed27b30d9533f870970
+          path: .cherryusb
+          persist-credentials: false
+
+      - name: Install Linux RISC-V toolchain and Ninja
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-riscv64-unknown-elf picolibc-riscv64-unknown-elf ninja-build
+
+      - name: Install Windows RISC-V toolchain and Ninja
+        if: runner.os == 'Windows'
+        working-directory: ${{ runner.temp }}
+        run: |
+          python -m pip install --quiet ninja
+          curl -fsSL --retry 3 -o xpack-rv.zip \
+            https://github.com/xpack-dev-tools/riscv-none-elf-gcc-xpack/releases/download/v15.2.0-1/xpack-riscv-none-elf-gcc-15.2.0-1-win32-x64.zip
+          echo '85ef714dacd273b1dadf4af4892774520ac01915bfa6da816a56e7e41591e09e  xpack-rv.zip' | sha256sum -c -
+          python -m zipfile -e xpack-rv.zip xpack-rv
+          bin_dir="$(find "$PWD/xpack-rv" -name riscv-none-elf-gcc.exe -printf '%h\n' -quit)"
+          cygpath -w "$bin_dir" >> "$GITHUB_PATH"
+
+      - name: Run AG32 host unit test and Python syntax checks
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -DPROBEX_AG32_HOST_TEST=1 \
+            -Ifirmware/boards/ag32_fpga -Ifirmware/src \
+            firmware/tests/ag32_fpga_stream_test.c firmware/boards/ag32_fpga/ag32_dbg_fpga.c \
+            -o "${RUNNER_TEMP}/ag32_fpga_stream_test"
+          "${RUNNER_TEMP}/ag32_fpga_stream_test"
+          py="$(command -v python3 || command -v python)"
+          "$py" -m py_compile fpga/ag32_fpga/build_ag32_fpga.py firmware/tests/ag32_0x10_stream_test.py
+
+      - name: Build and verify AG32 firmware images (L100 / L48 / Q32 / 0-LUT)
+        run: |
+          ROOT="$(cygpath -m "$PWD" 2>/dev/null || pwd)"
+          SIZE_TOOL="$(command -v riscv-none-elf-size || command -v riscv64-unknown-elf-size)"
+          args=()
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            args+=("-DPROBEX_VERSION=${GITHUB_REF_NAME#v}")
+          fi
+          mkdir -p dist
+          for cfg in "l100:fpga" "l48:fpga" "q32:fpga" "l100:gpio-allpins"; do
+            pkg="${cfg%%:*}"
+            mode="${cfg##*:}"
+            b="build/ag32-${pkg}-${mode}"
+            cmake -S firmware -B "$b" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+              -DPROBEX_PORT=ag32 \
+              -DCMAKE_TOOLCHAIN_FILE=ports/ag32/gcc-ag32.cmake \
+              -DAG32_SDK_DIR="$ROOT/.ag32-sdk" \
+              -DPROBEX_CHERRYUSB_DIR="$ROOT/.cherryusb" \
+              -DAG32_PACKAGE="$pkg" \
+              -DAG32_BITSTREAM_MODE="$mode" \
+              "${args[@]}"
+            cmake --build "$b" -j 4
+            bin_sz="$(wc -c < "$b/probex.bin")"
+            itim_sz="$("$SIZE_TOOL" -A "$b/probex" | awk '$1==".text.itim"{print $2}')"
+            sram_sz="$("$SIZE_TOOL" -A "$b/probex" | awk '$1==".text.sram"{print $2}')"
+            echo "AG32 ${pkg}/${mode}: bin=${bin_sz}B (<=262144), .text.itim=${itim_sz}B (<=12288), .text.sram=${sram_sz}B (>0)"
+            test "$bin_sz" -le 262144
+            test "$itim_sz" -le 12288
+            test "$sram_sz" -gt 0
+            cp "$b/probex.bin" "dist/ProbeX-AG32-${pkg}-${mode}.bin"
+          done
+          (cd dist && sha256sum ProbeX-AG32-*.bin | tee SHA256SUMS >> "$GITHUB_STEP_SUMMARY")
+
+      - name: Upload AG32 images and SHA-256
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ProbeX-AG32-${{ matrix.os }}
+          path: |
+            dist/ProbeX-AG32-*.bin
+            dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 30
 

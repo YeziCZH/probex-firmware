@@ -492,6 +492,10 @@ gcc -std=c11 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Wl,--gc-
 "${WORK}/riscv_rvswd_burst_test"
 gcc -std=c11 -Wall -Wextra -Werror tests/pico2_rvswd_pack_test.c -o "${WORK}/pico2_rvswd_pack_test"
 "${WORK}/pico2_rvswd_pack_test"
+gcc -std=c11 -Wall -Wextra -Werror -DPROBEX_AG32_HOST_TEST=1 \
+    -I "${FW_DIR}/boards/ag32_fpga" -I "${FW_DIR}/src" \
+    tests/ag32_fpga_stream_test.c boards/ag32_fpga/ag32_dbg_fpga.c -o "${WORK}/ag32_fpga_stream_test"
+"${WORK}/ag32_fpga_stream_test"
 gcc -std=c11 -Wall -Wextra -Werror "${CORE_INCS[@]}" -I "${FW_DIR}/ports/template" \
     -I "${FW_DIR}/boards/common" tests/spi_instance_test.c src/protocol/tunnel_spi.c -o "${WORK}/spi_instance_test"
 "${WORK}/spi_instance_test"
