@@ -1,6 +1,6 @@
-# ProbeX USB V2.0 通信协议规格书
+# ProbeX V2.0 通信协议规格书（USB & TCP）
 
-> **协议基线**：ProbeX Wire V2.0（`PROBER_PROTOCOL_MAJOR = 2, MINOR = 0`）· **文档版本**：v2.1（2026-12-04）· **语言**：[English](ProbeX-Protocol.md)<br>
+> **协议基线**：ProbeX Wire V2.0（`PROBER_PROTOCOL_MAJOR = 2, MINOR = 0`）· **文档版本**：v2.2（2026-12-25）· **语言**：[English](ProbeX-Protocol.md)<br>
 
 ---
 
@@ -9,10 +9,11 @@
 - [1. 协议概览与通道索引](#1-协议概览与通道索引)
   - [1.1 冻结范围与扩展策略](#11-冻结范围与扩展策略)
   - [1.2 逻辑通道（Tunnel）索引](#12-逻辑通道tunnel索引)
-- [2. USB 传输绑定与通用帧格式](#2-usb-传输绑定与通用帧格式)
-  - [2.1 USB 枚举与端点分配](#21-usb-枚举与端点分配)
-  - [2.2 通用应用层帧格式](#22-通用应用层帧格式)
-  - [2.3 协议状态码与错误响应规则](#23-协议状态码与错误响应规则)
+- [2. 传输绑定（USB & TCP）与通用帧格式](#2-传输绑定usb--tcp与通用帧格式)
+  - [2.1 USB Bulk 传输绑定](#21-usb-bulk-传输绑定)
+  - [2.2 TCP 流传输与双传输仲裁绑定](#22-tcp-流传输与双传输仲裁绑定)
+  - [2.3 通用应用层帧格式](#23-通用应用层帧格式)
+  - [2.4 协议状态码与错误响应规则](#24-协议状态码与错误响应规则)
 - [3. 会话生命周期与资源仲裁](#3-会话生命周期与资源仲裁)
   - [3.1 会话阶段与握手前豁免命令](#31-会话阶段与握手前豁免命令)
   - [3.2 调试传输启用、互斥与释放路径](#32-调试传输启用互斥与释放路径)
@@ -62,7 +63,7 @@
 - **冻结内容**：8 字节小端序公共帧头、最长 `8,180 B` 载荷（总帧 `8,188 B`）、已发布的通道号、操作码、字段偏移、状态码与流式应答语义。
 - **向后兼容扩展**：新增功能通过独立操作码、新通道号或能力位图公布，由主机在握手后动态发现；未声明或保留字段必须填 `0`；若响应体在未来次版本末尾追加新字段，主机应接受更长应答并忽略未知尾部，旧固件缺少尾部时按 `0` 处理。
 - **破坏性变更**：仅在提升协议主版本（`PROBER_PROTOCOL_MAJOR`）时允许修改既有字段或语义。
-- **传输无关性**：应用层帧与通道命令不绑定特定物理承载。本文 2.1 节定义 USB Bulk 绑定；未来 Ethernet / Wi‑Fi 绑定复用同一应用帧与命令集，并由 `HELLO` 与 `GET_LIMITS` 协商载荷上限和并发深度。
+- **传输无关性**：应用层帧与通道命令不绑定特定物理承载。[2.1 节](#21-usb-bulk-传输绑定)定义 USB Bulk 绑定，[2.2 节](#22-tcp-流传输与双传输仲裁绑定)定义 Ethernet / Wi‑Fi 探针和本地 Unix 代理共用的流式帧格式，以及 TCP 特有行为。所有传输复用同一应用帧与命令集，并由 `HELLO` 与 `GET_LIMITS` 协商载荷上限和并发深度。
 
 ### 1.2 逻辑通道（Tunnel）索引
 
@@ -85,28 +86,59 @@
 
 ---
 
-## 2. USB 传输绑定与通用帧格式
+<a id="2-usb-传输绑定与通用帧格式"></a>
 
-### 2.1 USB 枚举与端点分配
+## 2. 传输绑定（USB & TCP）与通用帧格式
 
-设备以 USB 2.1 复合设备（IAD `0xEF/0x02/0x01`，VID `0x34B7`，PID `0x8003`）枚举，通过 BOS 与 MS OS 2.0 描述符实现 Windows WinUSB 免驱。
+<a id="21-usb-枚举与端点分配"></a>
+
+### 2.1 USB Bulk 传输绑定
+
+设备以 USB 2.1 复合设备（IAD `0xEF/0x02/0x01`，VID `0x34B7`，PID `0x8003`；主机端可保留对旧版过渡 PID `0xE001` 的识别）枚举，通过 BOS 与 MS OS 2.0 描述符实现 Windows WinUSB 免驱。不含目标串口的以太网/双传输构建仅暴露 Interface `0`。
 
 | USB 接口 | 类别与接口字符串 | 端点方向与地址 | 最大包长（HS / FS） | 说明 |
 |---|---|---|---|---|
 | Interface `0` | Vendor Specific（`0xFF/0x00/0x00`）<br>`ProbeX WinUSB Tunnel` | Bulk OUT `0x02`<br>Bulk IN `0x81` | 512 B / 64 B | 承载全部 ProbeX 应用层帧 |
-| Interface `1–2` | CDC ACM 虚拟串口<br>`ProbeX Target UART` | Interrupt IN `0x85`<br>Bulk OUT `0x04`<br>Bulk IN `0x83` | 512 B / 64 B | 独立串口通道，与调试通道端点隔离 |
+| Interface `1–2` | CDC ACM 虚拟串口<br>`ProbeX Target UART` | Interrupt IN `0x85`<br>Bulk OUT `0x04`<br>Bulk IN `0x83` | 512 B / 64 B | 独立串口通道，与调试通道端点隔离（无 CDC 构建省略） |
 
 - **消息边界与零拷贝**：应用帧允许跨 USB 包或在单次 Bulk OUT 中合并；但**强烈建议主机按完整单帧边界提交 Bulk OUT**。完整单帧提交时固件直接从 RX 环零拷贝借用缓冲区；拆包跨传输会回退到复制组装路径并递增诊断计数器 `rx_copy_fallbacks`。
 - **ZLP 规则**：Bulk OUT 总长度恰为端点最大包长（HS 512 B / FS 64 B）整数倍时，主机须追加 ZLP 结束传输。**`8,188 B` 满帧恰好为 16 个 USB HS 包且末包 508 B，天然免除 ZLP**。Bulk IN 侧的 ZLP 仅作传输终止标记。
 - **并发排队深度**：以 `Control 0x05 (GET_LIMITS)` 返回为准（当前硬件在飞 IN 为 `1`，推荐主机并发请求深度为 `2`）。未应答请求须使用互不相同的非零 `tag`。
-- **可选的 OScan1 回执合包**。支持在一次 Bulk IN 中解析多个独立帧的主机可在 `HELLO.options` 中设置 `0x01`，仅当探针回显该位时生效。同一次 OUT 内相邻且完整的 OScan1 EXECUTE 请求（通道 `0x05`、操作码 `0x02`、每条 1–256 拍）可共用一次 IN。每条回执都有独立的帧头、标签、长度和状态，按 `8 + body_length` 字节前进，无填充。探针不等待第二条请求，主机仍须兼容低频等情况下的单条回执。流式传输格式不变。
+- **单次 Bulk IN 多帧合包**：
+  - *可选的 OScan1 回执合包*：支持在一次 Bulk IN 中解析多个独立帧的主机可在 `HELLO.options` 中设置 `0x01`，仅当探针回显该位时生效。同一次 OUT 内相邻且完整的 OScan1 EXECUTE 请求（通道 `0x05`、操作码 `0x02`、每条 1–256 拍）可共用一次 IN。每条回执都有独立的帧头、标签、长度和状态，按 `8 + body_length` 字节前进，无填充。探针不等待第二条请求，主机仍须兼容低频等情况下的单条回执。流式传输格式不变。
+  - *高速 Arm 采样流（`Arm 0x10`）*：在双核全速探针（如 Pico 2 RP2350）上，`Arm 0x10` 编码 4 于 ≥ 250 kS/s 时可将最多 5 个独立成帧的 `STREAM` 数据块合并进同一次 Bulk IN 传输。主机应始终按 `8 + payload_length` 步进解析，不可假定一次 USB 传输仅含单帧。
 - **EP0 保护**：USB 栈前端校验标准 `SET_CONFIGURATION` 的方向、配置值、索引与长度；畸形控制请求直接返回 EP0 STALL，不破坏已建立的调试会话。
 
 ![USB 包与 ProbeX 应用帧的边界](figures/usb-packets.svg)
 
+### 2.2 TCP 流传输与双传输仲裁绑定
+
+支持网络的探针（以太网 `probex-firmware-eth`、Wi‑Fi `probex-firmware-esp`）与本地流代理（`unix://`）直接在字节流上承载原始 **ProbeX V2.0** 应用帧，**不附加任何外层长度前缀或额外封装**：
+
+- **端口与套接字选项**：
+  - 默认 IPv4 TCP 端口为 **`7799`**（主机连接 URI 为 `tcp://<host>:<port>`）。
+  - 探针与主机两端**均须关闭 Nagle 算法（`TCP_NODELAY`）**，避免短控制帧或 SWD/DMI 请求被延迟 ACK 阻塞。
+  - **流式定界**：单次 `read()`/`recv()` 可能返回半截帧头、半截载荷或粘连的多帧。主机须先读满 8 字节帧头，解析偏移 4 处的小端 `u16` `payload_length`（不超过协商载荷上限），再读满 `payload_length` 字节 Body。
+  - **载荷上限协商**：资源受限芯片可在 `HELLO` 与 `GET_LIMITS` 中通告更小的 `probe_payload_max`（例如 ESP32-C6 默认 `4,092 B`，HPM5E00EVK 为 `8,180 B`）。主机须始终以 `min(host_rx_max, probe_payload_max)` 为准。
+- **单客户端独占与超时看门狗**：
+  - 同一时刻仅允许**一个** TCP 客户端占用调试会话；在会话活动、清理复位或 USB 占用期间，新的 TCP 连接会被直接拒绝（`tcp_abort`）。
+  - **握手与停滞看门狗（`5 s`）**：TCP 建连后（以及成功执行 `Control 0x09 RESET_SESSION` 后），客户端须在 **5 秒**内完成 `Control 0x01 HELLO`。若半帧请求 5 秒无后续数据、发送数据 5 秒未被对端 ACK/停滞或网络链路断开，固件会主动断开连接并重置会话状态。
+  - **TCP Keepalive**：固件侧启用 Keepalive（空闲 `10 s`、间隔 `3 s`、探测 `3` 次），异常掉线后自动清理会话并释放目标引脚。
+- **TCP 特定命令限制与合包行为**：
+  - **`Control 0x0A (ENTER_BOOTLOADER)`**：TCP 会话不支持触发重启进入 Bootloader（TCP 传输层会拒绝提交带重启标记的响应）。
+  - **ESP32-C6 的 RISC-V 读原语合批发送**：在 `probex-firmware-esp` 中，如果 TCP RX 环已缓冲下一条完整且操作码相同的请求（`0x03 DMI_READ`、`0x07 GET_HART_STATUS`、`0x10 READ_REGISTER` 或 `0x1C READ_REGISTERS_BATCH`），固件可用 `TCP_WRITE_FLAG_MORE` 暂缓发送当前不超过 128 B 的完整应答，并在等待约 `2 ms` 后刷新待发数据。主机仍须按应用帧头解析字节流。
+- **双传输所有权仲裁（USB + TCP 共存）**：
+  - 同时暴露 USB Bulk 与 TCP 的探针共用同一协议引擎与目标调试引脚，实行严格互斥：
+    1. **抢占规则**：仅 USB 枚举**不会**占用探针；先建连的 TCP 客户端或先发出的 USB Bulk OUT 请求获得所有权。
+    2. **互斥隔离**：TCP 占用期间，固件丢弃 USB Bulk OUT 完成包，并在 TCP 清理完成后先清空 USB RX 队列再开放 USB；USB 占用期间，新接入的 TCP 连接会被直接拒绝。
+    3. **USB 释放条件**：因 USB 无套接字关闭通知，USB 在满足以下任一条件时释放所有权（重置协议引擎并清空残留 USB RX）：(a) 成功发送 `Control 0x09 RESET_SESSION` 应答并排空；(b) USB 总线复位或断开；(c) 在无活动流与复位事务状态下 **30 秒无 USB 流量**。主机识别到双传输 USB 探针（如 `PXETH-` / `ProbeX Ethernet`）时，关闭会话应主动发送 `RESET_SESSION` 立即归还所有权。
+    4. **切换后重新握手**：任一侧切换主机或传输后，须重新执行 `HELLO`。
+- **安全提示**：TCP `7799` 端口传输的是**未加密、未认证**的 ProbeX 原始帧，仅限隔离实验网使用，严禁暴露在不可信网络或做公网映射。
+
+<a id="22-通用应用层帧格式"></a>
 <a id="52-应用层帧格式与状态码"></a>
 
-### 2.2 通用应用层帧格式
+### 2.3 通用应用层帧格式
 
 每条应用帧由 **8 字节固定帧头** + **0–8,180 字节载荷（Body）**组成，总长不超过 **8,188 字节**。除明确标注线序的字段（如 SPI 地址字节）外，所有多字节整数均为**小端序（Little-Endian）**。
 
@@ -140,7 +172,9 @@
 | Arm MEM-AP 块写（`Arm 0x04`） | 12 B 自然对齐请求头 | `+20` |
 | RISC-V 流式写（`0x17`） | 分片元数据末尾 1 B 零填充 | `+40` |
 
-### 2.3 协议状态码与错误响应规则
+<a id="23-协议状态码与错误响应规则"></a>
+
+### 2.4 协议状态码与错误响应规则
 
 #### 状态码定义（`probex_status_t`）
 
@@ -258,7 +292,7 @@ stateDiagram-v2
 | `0x07` | `GET_SESSION_NONCE` | 空 | `nonce:u32`（4 B，可在 `HELLO` 前调用） |
 | `0x08` | `GET_USB_DIAGNOSTICS` | 空 | 11 个 `u32` 计数器（44 B，见 4.2 节） |
 | `0x09` | `RESET_SESSION` | 空 | 空（应答发完后重置会话，可在 `HELLO` 前调用） |
-| `0x0A` | `ENTER_BOOTLOADER` | 可选 `destination:u8`（空或 `1`=ROM USB HID ISP，`2`=板载 UF2 Bootloader） | 空（释放引脚，应答发完后复位；UF2 模式下若 RISC-V 流活动返回 `BUSY`） |
+| `0x0A` | `ENTER_BOOTLOADER` | 可选 `destination:u8`（空或 `1`=ROM USB HID ISP，`2`=板载 UF2 Bootloader） | 空（释放引脚，应答发完后复位；UF2 模式下若 RISC-V 流活动返回 `BUSY`；TCP 会话不支持） |
 | `0x0B` | `GET_FIRMWARE_INFO` | 空 | `format:u8(1), profile:u8, ver_len:u8, sha_len:u8, utc_len:u8` + ASCII 字符串 + 可选 `hw_major:u8, hw_minor:u8, hw_patch:u8` |
 | `0x0C` | `GET_CDC_STATS` | 空 | 11 个 `u32` 计数器（44 B，见 4.2 节） |
 | `0x0D` | `FAULT_RECORD` | `action:u8`（`0`=仅读，`1`=读后清除） | `present:u8`；当 `present=1` 时后接 `cause:u32, pc:u32, trap_value:u32`（13 B） |
@@ -283,7 +317,7 @@ stateDiagram-v2
 - **`GET_USB_DIAGNOSTICS (0x08)`**（44 B，11 × `u32`）：按序为 `vendor_out_retries`、`cdc_out_retries`、`vendor_zlp_retries`、`cdc_zlp_retries`、`vendor_tx_watchdogs`、`cdc_tx_watchdogs`、`uptime_ms`、`usb_resets`、`usb_disconnects`、`reset_flags`、`rx_copy_fallbacks`。
 - **`GET_CDC_STATS (0x0C)`**（44 B，11 × `u32`）：按序为 `usb_to_uart_bytes`、`uart_to_usb_bytes`、`uart_rx_dropped_bytes`、`usb_out_backpressure_events`、`uart_rx_overrun_errors`、`uart_rx_framing_errors`、`uart_rx_parity_errors`、`uart_rx_break_events`、`dma_rx_errors`、`dma_tx_errors`、`line_coding_errors`。
 - **`GET_FIRMWARE_INFO (0x0B)`**：`format = 1`；`profile` 编号对应板型见 [附录 C](#附录-c参考板型能力对照矩阵)。若板型提供硬件版本（非零），在三个 ASCII 字符串后追加 3 字节 `major, minor, patch`；否则省略。
-- **USB 序列号规则**：优先取芯片 OTP UUID，全零或全一时回退至 OTP die trace，均空白时省略 `iSerialNumber`。默认格式 `PX<Type>-<CRC32>`（`<Type>` 为 `OB`/`LITE`，后缀为 8 位大写 CRC-32/ISO-HDLC，按标识字大端字节序计算）。
+- **USB 序列号规则**：优先取芯片 OTP/UID（HPM 芯片全零或全一时回退至 OTP die trace），均空白时省略 `iSerialNumber`。标准格式为 `PX<Type>-<ID>`，其中 `<Type>` 标识产品系列（`OB`、`LITE`、`P2`、`ETH`），`<ID>` 为 8 位大写 CRC-32/ISO-HDLC（按标识字大端字节序计算）。ESP32-C6 Wi-Fi 探针的标识为 `PXESP-` 加 STA MAC 最后 3 个字节的 6 位大写十六进制字符串。
 
 ### 4.3 调试传输枚举与能力位
 
@@ -463,6 +497,7 @@ JTAG / cJTAG 经标准 DTM 路径执行；WCH SDI / RVSWD 在确认目标能力�
 | `0x3C` | `STOP_SNAPSHOT` | `depth:u8, count:u8` + `count` × `(start:u32, end:u32)` + [guard + DM_WALK] | `cause:u8, pairs:u8, regs[8]:u32` + `pairs` × `(s0:u32, ra:u32)` + [DM_WALK] |
 | `0x3D` | `DM_WALK` | `DM_READV` + `budget:u16, nr:u8, np:u8` + `nr × 8 B` + `np × 20 B` | 根数据与有界间接读取记录，见 6.2 节 |
 | `0x3E` | `WAIT_STOP_SNAPSHOT` | `limit:u8` + `STOP_SNAPSHOT` | `hart:u32, dmstatus:u32, flags:u8, polls:u8, capture_status:u8` + 成功停机时的快照 |
+| `0x3F` / `0x40` | `RVSWD_BATCH` / `SDI_BATCH` | `dmi_addr:u8 (0–127), op:u8 (0=读, 1=写), count:u16[, data:u32[count]]` | `completed:u16[, data:u32[completed]]`（仅 WCH PIO 构建如 Pico 2 支持；在对应 WCH 传输上重复读写固定 DMI 寄存器，部分失败时保留 `completed`，写操作会失效缓存的 DM 状态） |
 
 ### 6.2 接口发现（`0x01`）与 128 位能力掩码
 
@@ -491,6 +526,7 @@ JTAG / cJTAG 经标准 DTM 路径执行；WCH SDI / RVSWD 在确认目标能力�
 | `39–44` | word 1 `7–12` | `anyhavereset` 单次边沿上报、显式 Abstract 内存、触发器 Match/NAPOT、Exact 内存（`0x80`）、`0x30 FENCE.I` |
 | `45` | word 1 `13` | 显式 ProgBuf 读写（`0x1E/0x1F`）支持 4 字节访问，包括 WCH SDI 和 RVSWD。地址和长度都按 4 字节对齐时可用。未声明时主机对显式 ProgBuf 请求保留按字节访问。 |
 | `47 / 53` | word 1 `15 / 21` | `0x31` RTT 上行 / `0x38` RTT 下行（SBA） |
+| `49–51` | word 1 `17–19` | 预留用于可选独立 USB SBA DMA 数据接口（`SBA_DMA` / `READ` / `WRITE`） |
 | `52 / 54` | word 1 `20 / 22` | WCH SDI 专用寄存器（`0x04`） / `0x39` 有序 CSR 批量读写 |
 | `55–57` | word 1 `23–25` | `0x3A` RV32 原生事务 / 动作 5 候选槽取证 / 动作 6 显式 `STEP_PAST` |
 | `58` | word 1 `26` | 四线 JTAG 已识别 GD32VF103 双 TAP 链（DTM `0x1000563d` + 边界扫描 `0x790007a3` 自动 BYPASS） |
@@ -678,6 +714,7 @@ WCH 主机按接口能力位启用原生事务和停机采集（位 60–63）�
 | `0x0D` | `SWJ_PINS` | 空为查询；8 B 为驱动并等待采样 | SWJ / nRESET 引脚直接读写（见 7.3 节） |
 | `0x0E` | `NATIVE_DEBUG` | `action=0`（1 B）或 16 B 头 + 可选参数 | Cortex-M 原生运行控制、FPB 断点与 DWT 观察点（见 7.4 节） |
 | `0x0F` | `STRICT_DUMP` | 13 B 头 + `1–16` 段 `[addr:u32, bytes:u16]` | 严格定时周期流式采样（见 7.5 节） |
+| `0x10` | `SAMPLE_STREAM` | ≥ 14 B：`clock_hz:u32, ap:u8, address:u32, count:u32, encoding:u8` + 编码参数 | 双核高速 Arm 采样流（`PROBEX_ARM_WORKER` 构建如 Pico 2）；持续回传 `STREAM` 数据块，末尾附 12 B（编码 0–2）或 28 B（编码 ≥ 3）的终止帧载荷（详见 [ports/rp2350/README.md](../ports/rp2350/README.md)） |
 
 ### 7.2 Cortex-M 核心寄存器批量读写（`0x09`）
 
@@ -972,4 +1009,10 @@ ProbeX OB 使用 FGPIO 时，四线 JTAG 最高支持 30 MHz，cJTAG 最高支�
 | **HPM5300EVK**（HPM5361 仿真） | `2` | `flash_xip` / `flash_uf2` | 全 6 种 | UART3 | 固定 3.3 V，`flags=0` | 不支持（`UNAVAILABLE`） | SPI `0x11`（实例 0）、GPIO `0x12` |
 | **ProbeX Lite（HSLink Pro v1.0 / v1.2.1 / v1.3.1）** | `3` | **必须 `flash_uf2`** | 全 6 种 + `nRESET`；硬件版本取 OTP 第 70 字高 24 位（全零按 `1.0.0`） | UART2 | 支持测量/掉压/多档/自动跟随，`preset_mask=0x0037`，默认 `5`（Auto） | 支持（熄/琥珀/绿/红，亮度 0–100%，PA02 默认 5%、PA07 默认 3%） | SPI `0x11`（默认构建，实例 0） |
 | **ProbeX OB** | `4` | `flash_uf2` | RISC-V JTAG / cJTAG（不含 Arm 与 WCH） | UART2 | 依板载配置 | 依板载配置 | — |
+| **ProbeX Plus** | `5` | `flash_xip` / `flash_uf2` | 高速 PLB JTAG（最高 50 MHz）与标准调试传输 | 依板型 | 依板载配置 | 依板载配置 | 依板型 |
 | **ProbeX Lite（akaLink Lite）** | `6` | `flash_uf2`（TinyUF2） / `flash_xip` | 全 6 种 + `nRESET` | UART2 与 TDI/TDO 共用 | SN74LVC1T45 跟随 VTref（1.7–5.0 V），支持测量与掉压检测 | 蓝灯和黄灯 | — |
+| **HPM5E00EVK（Ethernet + USB）** | `7` | `flash_xip` | 四线 JTAG（PLB 最高 50 MHz；USB `PXETH-` + TCP `:7799` 双传输） | 无（板载 FT2232 独立） | 固定 3.3 V（无 VTref 测量/电平转换） | 不支持 | SPI `0x11`（实例 0） |
+| **ESP32-C6 Wi-Fi（`probex-firmware-esp`）** | `16` | ESP-IDF | 全 6 种（JTAG/SWD ≤ 20 MHz、cJTAG/WCH ≤ 10 MHz；TCP `:7799`，载荷上限 `4,092 B`） | 原生 USB Serial/JTAG 控制台 | 固定 3.3 V | 不支持 | SPI `0x11`（`x1`/`x2`）、私有 GPIO/复位 `0x80` |
+| **ProbeX Pico 2（RP2350）** | `7` | RP2350 BOOTSEL UF2（`PXP2-`） | 全 6 种 + `nRESET`（PIO 最高 30 MHz；USB FS；支持 `Arm 0x10`、`RISC-V 0x3F/0x40`） | UART0（`GP0/GP1`） | 固定 3.3 V（无 VTref 测量） | 不支持 | — |
+
+HPM5E00EVK 和 Pico 2 的固件均报告板型 ID `7`。主机可通过 USB 产品标识和上报的能力区分。

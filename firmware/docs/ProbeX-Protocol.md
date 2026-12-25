@@ -1,6 +1,6 @@
-# ProbeX USB V2.0 Wire Protocol Specification
+# ProbeX V2.0 Wire Protocol Specification (USB & TCP)
 
-> **Protocol Baseline**: ProbeX Wire V2.0 (`PROBER_PROTOCOL_MAJOR = 2, MINOR = 0`) · **Revision**: v2.1 (2026-12-04) · **Language**: [简体中文](ProbeX-Protocol.zh-CN.md)<br>
+> **Protocol Baseline**: ProbeX Wire V2.0 (`PROBER_PROTOCOL_MAJOR = 2, MINOR = 0`) · **Revision**: v2.2 (2026-12-25) · **Language**: [简体中文](ProbeX-Protocol.zh-CN.md)<br>
 
 ---
 
@@ -9,10 +9,11 @@
 - [1. Protocol Overview & Tunnel Index](#1-protocol-overview--tunnel-index)
   - [1.1 Stability & Extension Policy](#11-stability--extension-policy)
   - [1.2 Logical Tunnel Index](#12-logical-tunnel-index)
-- [2. USB Transport Binding & Common Frame Format](#2-usb-transport-binding--common-frame-format)
-  - [2.1 USB Enumeration & Endpoints](#21-usb-enumeration--endpoints)
-  - [2.2 Common Application Frame Format](#22-common-application-frame-format)
-  - [2.3 Status Codes & Error Payload Rules](#23-status-codes--error-payload-rules)
+- [2. Transport Bindings (USB & TCP) & Common Frame Format](#2-transport-bindings-usb--tcp--common-frame-format)
+  - [2.1 USB Bulk Transport Binding](#21-usb-bulk-transport-binding)
+  - [2.2 TCP Stream & Dual-Transport Binding](#22-tcp-stream--dual-transport-binding)
+  - [2.3 Common Application Frame Format](#23-common-application-frame-format)
+  - [2.4 Status Codes & Error Payload Rules](#24-status-codes--error-payload-rules)
 - [3. Session Lifecycle & Resource Arbitration](#3-session-lifecycle--resource-arbitration)
   - [3.1 Session States & Pre-HELLO Exemptions](#31-session-states--pre-hello-exemptions)
   - [3.2 Debug Transport Activation, Mutual Exclusion & Release](#32-debug-transport-activation-mutual-exclusion--release)
@@ -62,7 +63,7 @@
 - **Frozen surface**: The 8-byte little-endian common frame header, maximum `8,180 B` body (`8,188 B` total frame), assigned tunnel IDs, opcodes, field layouts, status codes, and streaming reply semantics.
 - **Backward-compatible extensions**: New features are introduced via new opcodes, new tunnels, or capability bits discovered after `HELLO`. Reserved fields must be sent as `0`. If a future minor revision appends fields to an existing reply, hosts must tolerate longer replies and ignore unknown trailing bytes (treating missing trailing bytes from older firmware as `0`).
 - **Breaking changes**: Modifying existing field semantics requires incrementing `PROBER_PROTOCOL_MAJOR`.
-- **Transport independence**: Application frames and tunnel commands are transport-agnostic. Section 2.1 specifies the USB Bulk binding; future Ethernet or Wi‑Fi bindings reuse the same framing and commands while negotiating payload limits and queue depth via `HELLO` and `GET_LIMITS`.
+- **Transport independence**: Application frames and tunnel commands are transport-agnostic. [Section 2.1](#21-usb-bulk-transport-binding) specifies the USB Bulk binding and [Section 2.2](#22-tcp-stream--dual-transport-binding) specifies the stream framing used by Ethernet and Wi‑Fi probes and local Unix proxies, along with TCP-specific behavior. All bindings reuse the same framing and commands while negotiating payload limits and queue depth via `HELLO` and `GET_LIMITS`.
 
 ### 1.2 Logical Tunnel Index
 
@@ -85,28 +86,59 @@ Actual available tunnels depend on firmware build features and board profile. Ho
 
 ---
 
-## 2. USB Transport Binding & Common Frame Format
+<a id="2-usb-transport-binding--common-frame-format"></a>
 
-### 2.1 USB Enumeration & Endpoints
+## 2. Transport Bindings (USB & TCP) & Common Frame Format
 
-The probe enumerates as a USB 2.1 composite device (IAD `0xEF/0x02/0x01`, VID `0x34B7`, PID `0x8003`) with BOS and MS OS 2.0 descriptors for driverless WinUSB on Windows.
+<a id="21-usb-enumeration--endpoints"></a>
+
+### 2.1 USB Bulk Transport Binding
+
+The probe enumerates as a USB 2.1 composite device (IAD `0xEF/0x02/0x01`, VID `0x34B7`, PID `0x8003`; hosts may also retain transitional recognition of legacy PID `0xE001`) with BOS and MS OS 2.0 descriptors for driverless WinUSB on Windows. Ethernet/dual-transport builds without a target UART expose only Interface `0`.
 
 | USB Interface | Class & Interface String | Endpoints | Max Packet (HS / FS) | Notes |
 |---|---|---|---|---|
 | Interface `0` | Vendor Specific (`0xFF/0x00/0x00`)<br>`ProbeX WinUSB Tunnel` | Bulk OUT `0x02`<br>Bulk IN `0x81` | 512 B / 64 B | Carries all ProbeX application frames |
-| Interface `1–2` | CDC ACM Virtual Serial<br>`ProbeX Target UART` | Interrupt IN `0x85`<br>Bulk OUT `0x04`<br>Bulk IN `0x83` | 512 B / 64 B | Independent serial bridge, isolated from debug endpoints |
+| Interface `1–2` | CDC ACM Virtual Serial<br>`ProbeX Target UART` | Interrupt IN `0x85`<br>Bulk OUT `0x04`<br>Bulk IN `0x83` | 512 B / 64 B | Independent serial bridge, isolated from debug endpoints (omitted on builds without CDC) |
 
 - **Framing & Zero-Copy Borrowing**: Application frames may span multiple USB packets or be coalesced into one OUT transfer, but **hosts are strongly advised to submit one complete frame per Bulk OUT transfer**. Single-frame submissions let the firmware borrow directly from the USB RX ring with zero copy; split frames fall back to a reassembly buffer and increment `rx_copy_fallbacks`.
 - **ZLP Rule**: If a Bulk OUT transfer length is an exact multiple of the endpoint max packet size (512 B HS / 64 B FS), the host must append a Zero-Length Packet (ZLP). **An `8,188 B` max frame spans 16 HS packets with a 508 B final packet, avoiding ZLP overhead.** On Bulk IN, ZLP only marks transfer termination.
 - **Pipelining Depth**: Query `Control 0x05 (GET_LIMITS)` (`max_in_flight = 1` on IN, `recommended_queue_depth = 2` for outstanding host requests). Concurrent requests must carry distinct non-zero `tag` values.
-- **Optional OScan1 reply pairing**. A host able to consume multiple independently framed replies from one Bulk IN may request `HELLO.options & 0x01`. Only the echoed bit enables pairing. For consecutive complete OScan1 EXECUTEs (tunnel `0x05`, opcode `0x02`, 1–256 cycles) in one OUT, the probe may append a second reply to the first, without padding. Each frame carries its own header, tag, length and status. Advance by `8 + body_length` bytes. The probe never waits for a second request. Hosts must also accept individual replies, including at slow clocks. This option does not change stream framing.
+- **Multi-Frame Bulk IN Coalescing**:
+  - *Optional OScan1 reply pairing*: A host able to consume multiple independently framed replies from one Bulk IN may request `HELLO.options & 0x01`. Only the echoed bit enables pairing. For consecutive complete OScan1 EXECUTEs (tunnel `0x05`, opcode `0x02`, 1–256 cycles) in one OUT, the probe may append a second reply to the first, without padding. Each frame carries its own header, tag, length and status. Advance by `8 + body_length` bytes. The probe never waits for a second request. Hosts must also accept individual replies, including at slow clocks. This option does not change stream framing.
+  - *High-rate Arm sample streams (`Arm 0x10`)*: On dual-core Full-Speed probes (e.g., Pico 2 RP2350), `Arm 0x10` encoding 4 at ≥ 250 kS/s may coalesce up to 5 independently framed `STREAM` blocks into one Bulk IN transfer. Always advance by `8 + payload_length` rather than assuming one frame per USB transfer.
 - **EP0 Protection**: The USB stack validates `SET_CONFIGURATION` direction, value, index, and length; malformed requests return EP0 STALL without tearing down an active debug session.
 
 ![USB packets and ProbeX application frame boundaries](figures/usb-packets-en.svg)
 
+### 2.2 TCP Stream & Dual-Transport Binding
+
+Network-enabled probes (`probex-firmware-eth` over Ethernet, `probex-firmware-esp` over Wi‑Fi) and local stream proxies (`unix://`) carry raw **ProbeX V2.0** application frames directly over a byte stream with **no extra length prefix or encapsulation**:
+
+- **Endpoint & Socket Options**:
+  - Default IPv4 TCP port is **`7799`** (host URI `tcp://<host>:<port>`).
+  - Both probe and host **must disable Nagle's algorithm (`TCP_NODELAY`)** so short control/SWD/DMI frames do not stall behind delayed ACKs.
+  - **Stream Framing**: A single `read()`/`recv()` may return a partial header, a partial body, or multiple concatenated frames. Hosts must read the 8-byte header first, decode `payload_length` (little-endian `u16` at offset 4, bounded by the negotiated payload limit), and then read exactly `payload_length` body bytes.
+  - **Payload Limit Negotiation**: Constrained targets may advertise a smaller `probe_payload_max` in `HELLO` and `GET_LIMITS` (for example, `4,092 B` on ESP32-C6 vs `8,180 B` on HPM5E00EVK). Hosts must always honor `min(host_rx_max, probe_payload_max)`.
+- **Single-Client Exclusivity & Watchdogs**:
+  - Only **one** TCP client may own the probe session at a time. Additional incoming connections are rejected (`tcp_abort`) while a session is active, resetting, or owned by USB.
+  - **Handshake & Stall Watchdog (`5 s`)**: After TCP accept (and after a successful `Control 0x09 RESET_SESSION`), the client must complete `Control 0x01 HELLO` within **5 seconds**. The probe also aborts the connection and resets session state if an incomplete request frame receives no further bytes for 5 seconds, if outbound data remains unacknowledged/stalled for 5 seconds, or if the network link drops.
+  - **TCP Keepalive**: Enabled on the probe side with `10 s` idle, `3 s` interval, and `3` probes to reclaim dead peers and release target pins.
+- **TCP-Specific Command & Coalescing Behavior**:
+  - **`Control 0x0A (ENTER_BOOTLOADER)`**: Rejected/unsupported on TCP sessions (the TCP transport refuses to submit replies with a pending bootloader reboot).
+  - **ESP32-C6 RISC-V read reply batching**. In `probex-firmware-esp`, if the TCP RX ring already holds the next complete request with the same opcode (`0x03 DMI_READ`, `0x07 GET_HART_STATUS`, `0x10 READ_REGISTER`, or `0x1C READ_REGISTERS_BATCH`), the firmware can defer output for the current complete reply of up to 128 B using `TCP_WRITE_FLAG_MORE`. Pending output is flushed after about `2 ms`. Hosts continue to parse the byte stream using application frame headers.
+- **Dual-Transport Ownership Arbitration (USB + TCP)**:
+  - On probes exposing both USB Bulk and TCP simultaneously, both transports share one protocol engine and target debug pins, with strict mutual exclusion:
+    1. **Acquisition**: USB enumeration alone does **not** claim ownership. The first TCP connection or the first USB Bulk OUT request claims the probe.
+    2. **Exclusion**: While TCP owns the probe, USB Bulk OUT completions are dropped and queued USB RX is flushed before re-opening USB after TCP cleanup. While USB owns the probe, incoming TCP connections are aborted.
+    3. **USB Release**: Because USB has no socket-close notification, USB releases ownership (resetting the protocol engine and flushing queued USB RX) upon any of: (a) a successful `Control 0x09 RESET_SESSION` reply draining, (b) a USB bus reset or disconnect, or (c) **30 seconds of USB inactivity** outside active streams and reset transactions. Hosts that detect a dual-transport USB probe (e.g., `PXETH-` / `ProbeX Ethernet`) should send `RESET_SESSION` on close to return ownership immediately.
+    4. **Fresh Handshake**: Any host taking over after an ownership handoff must perform a fresh `HELLO`.
+- **Security Notice**: TCP port `7799` transmits **unencrypted, unauthenticated** ProbeX frames. Use only on isolated lab networks; never expose or port-forward it to untrusted networks.
+
+<a id="22-common-application-frame-format"></a>
 <a id="52-应用层帧格式与状态码"></a>
 
-### 2.2 Common Application Frame Format
+### 2.3 Common Application Frame Format
 
 Each frame consists of a fixed **8-byte header** followed by **0–8,180 bytes of payload (Body)**, up to **8,188 bytes** total. All multi-byte integers are **little-endian** unless explicitly specified as wire-ordered (e.g., SPI address bytes).
 
@@ -140,7 +172,9 @@ To support word-aligned DMA/memcpy on the probe MCU, bulk memory write commands 
 | Arm MEM-AP block write (`Arm 0x04`) | 12 B naturally aligned header | `+20` |
 | RISC-V stream write (`0x17`) | Fragment header + 1 B trailing zero pad | `+40` |
 
-### 2.3 Status Codes & Error Payload Rules
+<a id="23-status-codes--error-payload-rules"></a>
+
+### 2.4 Status Codes & Error Payload Rules
 
 #### Status Codes (`probex_status_t`)
 
@@ -258,7 +292,7 @@ Recommended discovery sequence: `HELLO` → `GET_FIRMWARE_INFO` → `ENUM_TUNNEL
 | `0x07` | `GET_SESSION_NONCE` | Empty | `nonce:u32` (4 B; allowed before `HELLO`) |
 | `0x08` | `GET_USB_DIAGNOSTICS` | Empty | 11 × `u32` counters (44 B, see Section 4.2) |
 | `0x09` | `RESET_SESSION` | Empty | Empty (resets session after reply; allowed before `HELLO`) |
-| `0x0A` | `ENTER_BOOTLOADER` | Optional `destination:u8` (empty or `1`=ROM USB HID ISP, `2`=UF2 Bootloader) | Empty (releases pins, reboots after reply; UF2 returns `BUSY` if RISC-V stream active) |
+| `0x0A` | `ENTER_BOOTLOADER` | Optional `destination:u8` (empty or `1`=ROM USB HID ISP, `2`=UF2 Bootloader) | Empty (releases pins, reboots after reply; UF2 returns `BUSY` if RISC-V stream active; unsupported over TCP) |
 | `0x0B` | `GET_FIRMWARE_INFO` | Empty | `format:u8(1), profile:u8, ver_len:u8, sha_len:u8, utc_len:u8` + ASCII strings + optional `hw_major:u8, hw_minor:u8, hw_patch:u8` |
 | `0x0C` | `GET_CDC_STATS` | Empty | 11 × `u32` counters (44 B, see Section 4.2) |
 | `0x0D` | `FAULT_RECORD` | `action:u8` (`0`=read, `1`=read & clear) | `present:u8`; if `present=1`, followed by `cause:u32, pc:u32, trap_value:u32` (13 B) |
@@ -283,7 +317,7 @@ Recommended discovery sequence: `HELLO` → `GET_FIRMWARE_INFO` → `ENUM_TUNNEL
 - **`GET_USB_DIAGNOSTICS (0x08)`** (44 B, 11 × `u32`): `vendor_out_retries`, `cdc_out_retries`, `vendor_zlp_retries`, `cdc_zlp_retries`, `vendor_tx_watchdogs`, `cdc_tx_watchdogs`, `uptime_ms`, `usb_resets`, `usb_disconnects`, `reset_flags`, `rx_copy_fallbacks`.
 - **`GET_CDC_STATS (0x0C)`** (44 B, 11 × `u32`): `usb_to_uart_bytes`, `uart_to_usb_bytes`, `uart_rx_dropped_bytes`, `usb_out_backpressure_events`, `uart_rx_overrun_errors`, `uart_rx_framing_errors`, `uart_rx_parity_errors`, `uart_rx_break_events`, `dma_rx_errors`, `dma_tx_errors`, `line_coding_errors`.
 - **`GET_FIRMWARE_INFO (0x0B)`**: `format = 1`; board `profile` IDs are listed in [Appendix C](#appendix-c-reference-board-capability-matrix). Boards with a non-zero hardware revision append 3 bytes (`major, minor, patch`) after the three ASCII strings.
-- **USB Serial Number**: Derived from OTP UUID (falling back to OTP die trace if all-0 or all-1; omitted if both are blank). Default format is `PX<Type>-<CRC32>` (`<Type>` in `OB`/`LITE`, 8 uppercase hex digits of CRC-32/ISO-HDLC over big-endian word bytes).
+- **USB Serial Number**: Derived from OTP/chip UID (falling back to OTP die trace on HPM parts if all-0 or all-1; omitted if blank). Standard format is `PX<Type>-<ID>` where `<Type>` identifies the product family (`OB`, `LITE`, `P2`, `ETH`) and `<ID>` is an 8-character uppercase CRC-32/ISO-HDLC over big-endian UID words. The ESP32-C6 Wi-Fi probe separately uses `PXESP-` followed by the last three bytes of its STA MAC as six uppercase hex digits.
 
 ### 4.3 Debug Transport Enumeration & Feature Flags
 
@@ -467,6 +501,7 @@ JTAG and cJTAG use the standard DTM path; WCH SDI and RVSWD automatically enable
 | `0x3C` | `STOP_SNAPSHOT` | `depth:u8, count:u8` + `count` × `(start:u32, end:u32)` + [guard + DM_WALK] | `cause:u8, pairs:u8, regs[8]:u32` + `pairs` × `(s0:u32, ra:u32)` + [DM_WALK] |
 | `0x3D` | `DM_WALK` | `DM_READV` + `budget:u16, nr:u8, np:u8` + `nr × 8 B` + `np × 20 B` | Root values and bounded indirect read trace, Section 6.2 |
 | `0x3E` | `WAIT_STOP_SNAPSHOT` | `limit:u8` + `STOP_SNAPSHOT` | `hart:u32, dmstatus:u32, flags:u8, polls:u8, capture_status:u8` + snapshot on successful capture |
+| `0x3F` / `0x40` | `RVSWD_BATCH` / `SDI_BATCH` | `dmi_addr:u8 (0–127), op:u8 (0=read, 1=write), count:u16[, data:u32[count]]` | `completed:u16[, data:u32[completed]]` (WCH PIO builds such as Pico 2 only; repeats fixed-register DMI R/W on matching WCH transport, preserving `completed` on partial error; write invalidates cached DM state) |
 
 ### 6.2 Interface Discovery (`0x01`) & 128-bit Capability Mask
 
@@ -495,6 +530,7 @@ JTAG and cJTAG use the standard DTM path; WCH SDI and RVSWD automatically enable
 | `39–44` | word 1 `7–12` | One-shot `anyhavereset` edge, explicit Abstract memory, trigger Match/NAPOT, Exact memory (`0x80`), `0x30 FENCE.I` |
 | `45` | word 1 `13` | Explicit ProgBuf reads and writes (`0x1E/0x1F`) support 4-byte accesses, including on WCH SDI and RVSWD. Both address and length must be multiples of four. Without this bit the host uses byte accesses for explicit ProgBuf requests. |
 | `47 / 53` | word 1 `15 / 21` | `0x31` RTT up / `0x38` RTT down (SBA) |
+| `49–51` | word 1 `17–19` | Reserved for optional USB SBA DMA data interface (`SBA_DMA` / `READ` / `WRITE`) |
 | `52 / 54` | word 1 `20 / 22` | WCH SDI interface regs (`0x04`) / `0x39` ordered CSR batch |
 | `55–57` | word 1 `23–25` | `0x3A` RV32 native transactions / action 5 candidate evidence / action 6 explicit `STEP_PAST` |
 | `58` | word 1 `26` | 4-wire JTAG detected GD32VF103 dual-TAP chain (DTM `0x1000563d` + boundary-scan `0x790007a3` placed in BYPASS) |
@@ -682,6 +718,7 @@ WCH hosts check the interface bits for native transactions and stop capture (bit
 | `0x0D` | `SWJ_PINS` | Empty to query; 8 B to drive & sample | Direct SWJ / nRESET pin control (Section 7.3) |
 | `0x0E` | `NATIVE_DEBUG` | `action=0` (1 B) or 16 B header + payload | Cortex-M native run-control, FPB breakpoints & DWT watchpoints (Section 7.4) |
 | `0x0F` | `STRICT_DUMP` | 13 B header + `1–16` × `[addr:u32, bytes:u16]` | Strict-deadline paced streaming capture (Section 7.5) |
+| `0x10` | `SAMPLE_STREAM` | ≥ 14 B: `clock_hz:u32, ap:u8, address:u32, count:u32, encoding:u8` + encoding args | Dual-core high-rate Arm sample stream (`PROBEX_ARM_WORKER` builds such as Pico 2); emits `STREAM` blocks + terminal counters (12 B body for encodings 0–2, 28 B for encodings ≥ 3) (see [ports/rp2350/README.md](../ports/rp2350/README.md)) |
 
 ### 7.2 Cortex-M Core Register Batch (`0x09`)
 
@@ -976,4 +1013,10 @@ Hosts should always discover capabilities dynamically via `GET_FIRMWARE_INFO`, `
 | **HPM5300EVK** (HPM5361 sim) | `2` | `flash_xip` / `flash_uf2` | All 6 | UART3 | Fixed 3.3 V, `flags=0` | Unsupported (`UNAVAILABLE`) | SPI `0x11` (inst 0), GPIO `0x12` |
 | **ProbeX Lite (HSLink Pro v1.0 / v1.2.1 / v1.3.1)** | `3` | **`flash_uf2` required** | All 6 + `nRESET`; HW rev from OTP word 70 high 24 bits (`1.0.0` if 0) | UART2 | VTref sense/loss/presets/auto-follow, `preset_mask=0x0037`, default `5` (Auto) | Supported (off/amber/green/red, 0–100%, PA02 default 5%, PA07 default 3%) | SPI `0x11` (inst 0, default build) |
 | **ProbeX OB** | `4` | `flash_uf2` | RISC-V JTAG / cJTAG (no Arm or WCH) | UART2 | Per board config | Per board config | — |
+| **ProbeX Plus** | `5` | `flash_xip` / `flash_uf2` | High-speed PLB JTAG (up to 50 MHz) & standard debug transports | Per board | Per board config | Per board config | Per board |
 | **ProbeX Lite (akaLink Lite)** | `6` | `flash_uf2` (TinyUF2) / `flash_xip` | All 6 + `nRESET` | UART2 shared with TDI/TDO | SN74LVC1T45 level shifting to VTref (1.7–5.0 V), sensing and loss detection | Blue and yellow LEDs | — |
+| **HPM5E00EVK (Ethernet + USB)** | `7` | `flash_xip` | 4-wire JTAG (PLB up to 50 MHz; dual USB `PXETH-` + TCP `:7799`) | None (onboard FT2232 separate) | Fixed 3.3 V (no VTref sense/level shift) | Unsupported | SPI `0x11` (inst 0) |
+| **ESP32-C6 Wi-Fi (`probex-firmware-esp`)** | `16` | ESP-IDF | All 6 (JTAG/SWD ≤ 20 MHz, cJTAG/WCH ≤ 10 MHz; TCP `:7799`, max payload `4,092 B`) | Native USB Serial/JTAG console | Fixed 3.3 V | Unsupported | SPI `0x11` (`x1`/`x2`), private GPIO/Reset `0x80` |
+| **ProbeX Pico 2 (RP2350)** | `7` | RP2350 BOOTSEL UF2 (`PXP2-`) | All 6 + `nRESET` (PIO up to 30 MHz; USB FS; `Arm 0x10`, `RISC-V 0x3F/0x40`) | UART0 (`GP0/GP1`) | Fixed 3.3 V (no VTref sense) | Unsupported | — |
+
+HPM5E00EVK and Pico 2 both report profile ID `7` in their respective firmware builds. Use the USB product identity and reported capabilities to distinguish them.
